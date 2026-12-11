@@ -263,6 +263,7 @@
                     <div class="flex items-center gap-1.5">
                         <button onclick="toggleCallMute()" id="btn-call-mute" class="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-semibold">🎙️ Mute</button>
                         <button onclick="toggleCallCam()" id="btn-call-cam" class="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-semibold">📷 Cam Off</button>
+                        <button onclick="flipCallCamera()" id="btn-call-flip" class="hidden px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-semibold" title="Switch Front/Back Camera">🔄 Flip</button>
                         <button onclick="toggleCallDeafen()" id="btn-call-deafen" class="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-semibold">🎧 Deafen</button>
                         <button onclick="endCall()" class="px-3 py-1 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-extrabold">End Call</button>
                     </div>
@@ -522,6 +523,14 @@
                     Enable
                 </button>
             </div>
+            <div>
+                <label class="block text-[11px] font-bold uppercase text-zinc-400 mb-1">Holiday Banner Announcement</label>
+                <div class="flex gap-1.5">
+                    <input id="admin-banner-input" type="text" placeholder="Merry Christmas! Enjoy festive themes..."
+                        class="flex-1 px-3 py-2 rounded-xl bg-black/60 border border-white/15 text-xs text-white focus:outline-none focus:border-indigo-400 select-text">
+                    <button onclick="updateChristmasBannerText()" class="px-3 py-2 rounded-xl accent-btn text-white font-bold text-xs">Set</button>
+                </div>
+            </div>
             <div class="p-3 rounded-xl bg-black/40 border border-white/10 text-[11px] text-zinc-400 space-y-1">
                 <div><strong class="text-zinc-200">Mesh Status:</strong> <span id="admin-mesh-info">Active</span></div>
                 <div><strong class="text-zinc-200">Camera & Mic API:</strong> <span id="admin-media-info">Checking...</span></div>
@@ -536,7 +545,7 @@
         /* ============================================================================
            PULSECHAT CORE STATE & STORAGE
         ============================================================================ */
-        const STORAGE_KEY = 'pulsechat_state_v1';
+        const STORAGE_KEY = 'pulsechat_state_v2';
         const ROOM_GLOBAL = 'global-lounge';
 
         const state = {
@@ -546,7 +555,7 @@
                 discriminator: '0000',
                 tag: 'User#0000',
                 presence: 'online',
-                status: 'Ready to chat & call'
+                status: 'Ready to chat & FaceTime'
             },
             sidebarTab: 'chats',
             activeRoomId: ROOM_GLOBAL,
@@ -568,7 +577,7 @@
                         roomId: ROOM_GLOBAL,
                         senderTag: 'PulseBot#0001',
                         senderName: 'PulseBot',
-                        text: 'Welcome to PulseChat! Share your Friend Tag, create group chats, send GIFs/files, or start a live Voice or Video Camera Call.',
+                        text: 'Welcome to PulseChat! Everyone online across devices appears in the Online tab—text, send GIFs/files, or start a live FaceTime Video or Voice Call from any device.',
                         timestamp: Date.now() - 60000
                     }
                 ]
@@ -576,6 +585,7 @@
             peers: {}, // tag -> { tag, name, presence, status, lastSeen }
             replyTarget: null,
             christmasMode: false,
+            christmasBannerText: 'Merry Christmas! Enjoy festive themes, snowfall, and holiday group chats!',
             bgSettings: {
                 preset: 'obsidian',
                 customUrl: '',
@@ -585,93 +595,208 @@
         };
 
         /* ============================================================================
-           WEBRTC VOICE & CAMERA CALL STATE
+           CANONICAL ROOM IDS FOR CROSS-DEVICE SYNC
+        ============================================================================ */
+        function getCanonicalDmRoomId(tagA, tagB) {
+            const sorted = [String(tagA).trim(), String(tagB).trim()].sort();
+            return `dm:${sorted[0]}__${sorted[1]}`;
+        }
+
+        function getPeerTagFromDmRoom(roomId) {
+            if (!roomId || !roomId.startsWith('dm:')) return null;
+            const raw = roomId.slice(3);
+            if (raw.includes('__')) {
+                const parts = raw.split('__');
+                return parts[0] === state.me.tag ? parts[1] : parts[0];
+            }
+            return raw;
+        }
+
+        function getNetworkChannelId(localRoomId) {
+            if (localRoomId === ROOM_GLOBAL) return 'global';
+            if (localRoomId.startsWith('dm:')) {
+                const peerTag = getPeerTagFromDmRoom(localRoomId);
+                return getCanonicalDmRoomId(state.me.tag, peerTag);
+            }
+            const grp = state.groups.find(g => g.id === localRoomId);
+            if (grp && grp.code) return `grp:${grp.code}`;
+            return localRoomId;
+        }
+
+        function resolveLocalRoomId(netChannelId, msg) {
+            if (!netChannelId || netChannelId === 'global') return ROOM_GLOBAL;
+            if (netChannelId.startsWith('dm:')) {
+                const peerTag = getPeerTagFromDmRoom(netChannelId);
+                if (!peerTag) return null;
+                // Ensure sender is known so DM opens cleanly
+                if (msg && msg.senderTag && msg.senderTag !== state.me.tag && !state.peers[msg.senderTag]) {
+                    state.peers[msg.senderTag] = {
+                        tag: msg.senderTag,
+                        name: msg.senderName || msg.senderTag.split('#')[0],
+                        presence: 'online',
+                        status: 'Online',
+                        lastSeen: Date.now()
+                    };
+                }
+                return getCanonicalDmRoomId(state.me.tag, peerTag);
+            }
+            if (netChannelId.startsWith('grp:')) {
+                const code = netChannelId.slice(4);
+                let grp = state.groups.find(g => g.code === code);
+                if (!grp) {
+                    grp = {
+                        id: 'grp-code-' + code,
+                        name: `Group ${code}`,
+                        code,
+                        isGlobal: false,
+                        members: []
+                    };
+                    state.groups.push(grp);
+                    saveState();
+                    renderSidebar();
+                }
+                return grp.id;
+            }
+            return netChannelId;
+        }
+
+        /* ============================================================================
+           WEBRTC FACETIME (VIDEO & VOICE) CALL STATE
         ============================================================================ */
         const callState = {
             active: false,
             roomId: null,
+            netChannelId: null,
             withVideo: false,
+            facingMode: 'user',
             localStream: null,
             micMuted: false,
             camEnabled: false,
             deafened: false,
-            peerConnections: {}, // remoteTag -> RTCPeerConnection
-            remoteStreams: {},   // remoteTag -> MediaStream
-            pendingOffer: null   // { fromTag, fromName, roomId, withVideo, sdp }
+            peerConnections: {},      // remoteTag -> RTCPeerConnection
+            remoteStreams: {},        // remoteTag -> MediaStream
+            pendingIceCandidates: {}, // remoteTag -> RTCIceCandidateInit[]
+            pendingInvite: null,      // { fromTag, fromName, netChannelId, withVideo, sdp }
+            ringtoneTimer: null
         };
 
         const ICE_SERVERS = {
             iceServers: [
                 { urls: 'stun:stun.l.google.com:19302' },
-                { urls: 'stun:stun1.l.google.com:19302' }
+                { urls: 'stun:stun1.l.google.com:19302' },
+                { urls: 'stun:stun2.l.google.com:19302' },
+                { urls: 'stun:global.stun.twilio.com:3478' }
             ]
         };
 
         /* ============================================================================
-           REAL-TIME TRANSPORT (BROADCASTCHANNEL + MQTT WSS FALLBACK)
+           CROSS-DEVICE REAL-TIME RELAY (MULTI-BROKER WSS MQTT + BROADCASTCHANNEL)
         ============================================================================ */
         let bc = null;
         let mqttClient = null;
-        const MQTT_TOPIC = 'pulsechat/public/mesh/v1';
+        let brokerIndex = 0;
+        const MQTT_BROKERS = [
+            'wss://broker.emqx.io:8084/mqtt',
+            'wss://broker.hivemq.com:8884/mqtt',
+            'wss://test.mosquitto.org:8081/mqtt'
+        ];
+        const TOPIC_GLOBAL = 'pulsechat/v1/global/mesh';
+        const TOPIC_SIGNAL_PREFIX = 'pulsechat/v1/signal/';
 
         function initRealtimeMesh() {
-            // 1. Same-origin cross-tab instantaneous mesh
             if ('BroadcastChannel' in window) {
-                bc = new BroadcastChannel('pulsechat_local_mesh');
+                bc = new BroadcastChannel('pulsechat_local_mesh_v2');
                 bc.onmessage = (e) => handleIncomingPacket(e.data);
             }
-
-            // 2. Global WSS MQTT Relay for cross-device / cross-browser calls & chat
-            try {
-                if (window.mqtt) {
-                    mqttClient = window.mqtt.connect('wss://broker.emqx.io:8084/mqtt', {
-                        clientId: 'pulse_' + Math.random().toString(16).slice(2, 10),
-                        clean: true,
-                        reconnectPeriod: 4000
-                    });
-                    mqttClient.on('connect', () => {
-                        const badge = document.getElementById('relay-badge');
-                        if (badge) {
-                            badge.textContent = '● Live WSS + Mesh Connected';
-                            badge.className = 'px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 shrink-0';
-                        }
-                        mqttClient.subscribe(MQTT_TOPIC);
-                        broadcastPresence();
-                    });
-                    mqttClient.on('message', (topic, payload) => {
-                        try {
-                            const pkt = JSON.parse(payload.toString());
-                            handleIncomingPacket(pkt);
-                        } catch (_) {}
-                    });
-                    mqttClient.on('offline', () => {
-                        const badge = document.getElementById('relay-badge');
-                        if (badge) badge.textContent = '● Local Mesh Active';
-                    });
-                }
-            } catch (err) {
-                console.warn('MQTT init fallback:', err);
-            }
-
-            setInterval(broadcastPresence, 6000);
-            setInterval(pruneStalePeers, 15000);
+            connectMqttBroker();
+            setInterval(() => broadcastPresence('presence'), 4000);
+            setInterval(pruneStalePeers, 14000);
         }
 
-        function publishPacket(packet) {
+        function connectMqttBroker() {
+            if (!window.mqtt) {
+                setTimeout(connectMqttBroker, 800);
+                return;
+            }
+            const brokerUrl = MQTT_BROKERS[brokerIndex % MQTT_BROKERS.length];
+            try {
+                if (mqttClient) {
+                    try { mqttClient.end(true); } catch (_) {}
+                }
+                mqttClient = window.mqtt.connect(brokerUrl, {
+                    clientId: 'pulse_' + Math.random().toString(16).slice(2, 10) + '_' + Date.now().toString(36),
+                    clean: true,
+                    connectTimeout: 7000,
+                    reconnectPeriod: 3500
+                });
+
+                mqttClient.on('connect', () => {
+                    const badge = document.getElementById('relay-badge');
+                    if (badge) {
+                        badge.textContent = '● Global WSS Live';
+                        badge.className = 'px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 shrink-0';
+                    }
+                    const adminMesh = document.getElementById('admin-mesh-info');
+                    if (adminMesh) adminMesh.textContent = `Connected (${brokerUrl})`;
+
+                    mqttClient.subscribe(TOPIC_GLOBAL);
+                    mqttClient.subscribe(TOPIC_SIGNAL_PREFIX + encodeURIComponent(state.me.tag));
+                    broadcastPresence('hello');
+                });
+
+                mqttClient.on('message', (topic, payload) => {
+                    try {
+                        const pkt = JSON.parse(payload.toString());
+                        handleIncomingPacket(pkt);
+                    } catch (_) {}
+                });
+
+                mqttClient.on('error', () => {
+                    brokerIndex++;
+                });
+
+                mqttClient.on('close', () => {
+                    const badge = document.getElementById('relay-badge');
+                    if (badge && (!mqttClient || !mqttClient.connected)) {
+                        badge.textContent = '● Reconnecting WSS...';
+                        badge.className = 'px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/15 text-amber-300 border border-amber-500/30 shrink-0';
+                    }
+                });
+            } catch (err) {
+                brokerIndex++;
+                setTimeout(connectMqttBroker, 3000);
+            }
+        }
+
+        function subscribePersonalSignalTopic(oldTag, newTag) {
+            if (!mqttClient || !mqttClient.connected) return;
+            if (oldTag && oldTag !== newTag) {
+                try { mqttClient.unsubscribe(TOPIC_SIGNAL_PREFIX + encodeURIComponent(oldTag)); } catch (_) {}
+            }
+            try { mqttClient.subscribe(TOPIC_SIGNAL_PREFIX + encodeURIComponent(newTag)); } catch (_) {}
+        }
+
+        function publishPacket(packet, directTargetTag = null) {
             packet.senderTag = state.me.tag;
             packet.senderName = state.me.name;
             packet.sentAt = Date.now();
+
             if (bc) {
                 try { bc.postMessage(packet); } catch (_) {}
             }
             if (mqttClient && mqttClient.connected) {
-                try { mqttClient.publish(MQTT_TOPIC, JSON.stringify(packet)); } catch (_) {}
+                try {
+                    const topic = directTargetTag
+                        ? TOPIC_SIGNAL_PREFIX + encodeURIComponent(directTargetTag)
+                        : TOPIC_GLOBAL;
+                    mqttClient.publish(topic, JSON.stringify(packet));
+                } catch (_) {}
             }
         }
 
-        function broadcastPresence() {
+        function broadcastPresence(kind = 'presence') {
             publishPacket({
-                type: 'presence',
+                type: kind,
                 user: {
                     tag: state.me.tag,
                     name: state.me.name,
@@ -685,7 +810,7 @@
             const now = Date.now();
             let changed = false;
             for (const tag of Object.keys(state.peers)) {
-                if (now - state.peers[tag].lastSeen > 25000) {
+                if (now - state.peers[tag].lastSeen > 18000) {
                     delete state.peers[tag];
                     changed = true;
                 }
@@ -696,26 +821,44 @@
         function handleIncomingPacket(pkt) {
             if (!pkt || !pkt.type || pkt.senderTag === state.me.tag) return;
 
-            if (pkt.type === 'presence' && pkt.user) {
+            if ((pkt.type === 'presence' || pkt.type === 'hello') && pkt.user) {
+                const isNew = !state.peers[pkt.user.tag];
                 state.peers[pkt.user.tag] = {
                     ...pkt.user,
                     lastSeen: Date.now()
                 };
                 updateOnlineDirectoryUI();
+                // Immediately reply so new devices see us within <1s
+                if (pkt.type === 'hello' || isNew) {
+                    broadcastPresence('presence');
+                }
             } else if (pkt.type === 'chat_msg' && pkt.message) {
                 const msg = pkt.message;
-                if (!state.messages[msg.roomId]) state.messages[msg.roomId] = [];
-                if (!state.messages[msg.roomId].some(m => m.id === msg.id)) {
-                    state.messages[msg.roomId].push(msg);
+                const netChan = pkt.netChannelId || msg.netChannelId || 'global';
+                // Ignore DMs not meant for us
+                if (netChan.startsWith('dm:') && !netChan.includes(state.me.tag)) return;
+
+                const localRoomId = resolveLocalRoomId(netChan, msg);
+                if (!localRoomId) return;
+
+                if (!state.messages[localRoomId]) state.messages[localRoomId] = [];
+                if (!state.messages[localRoomId].some(m => m.id === msg.id)) {
+                    const normalized = { ...msg, roomId: localRoomId };
+                    state.messages[localRoomId].push(normalized);
                     saveState();
-                    if (state.activeRoomId === msg.roomId) {
+                    if (state.activeRoomId === localRoomId) {
                         renderMessages();
                     } else {
                         showToast(`💬 ${msg.senderName}: ${msg.text || 'Sent media'}`);
+                        renderSidebar();
                     }
                 }
-            } else if (pkt.type === 'typing' && pkt.roomId === state.activeRoomId) {
-                showRemoteTyping(pkt.senderName);
+            } else if (pkt.type === 'typing') {
+                const netChan = pkt.netChannelId || 'global';
+                const localRoomId = resolveLocalRoomId(netChan);
+                if (localRoomId === state.activeRoomId) {
+                    showRemoteTyping(pkt.senderName);
+                }
             } else if (pkt.type === 'friend_request' && pkt.targetTag === state.me.tag) {
                 if (!state.friends.some(f => f.tag === pkt.senderTag) &&
                     !state.incomingRequests.some(r => r.tag === pkt.senderTag)) {
@@ -732,7 +875,7 @@
                     showToast(`🎉 ${pkt.senderTag} accepted your friend request!`);
                 }
             } else if (pkt.type === 'group_invite' && pkt.targetTag === state.me.tag && pkt.group) {
-                if (!state.groups.some(g => g.id === pkt.group.id)) {
+                if (!state.groups.some(g => g.code === pkt.group.code)) {
                     state.groups.push(pkt.group);
                     saveState();
                     renderSidebar();
@@ -744,15 +887,15 @@
         }
 
         /* ============================================================================
-           WEBRTC CAMERA & VOICE CALL ENGINE (FIXED & FULLY FUNCTIONAL)
+           CROSS-DEVICE FACETIME (WEBRTC VIDEO & VOICE CALL ENGINE)
         ============================================================================ */
-        async function acquireMediaStream(withVideo) {
+        async function acquireMediaStream(withVideo, facingMode = 'user') {
             if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
                 showToast('⚠️ Camera/Mic requires HTTPS or localhost.');
                 return null;
             }
             try {
-                const constraints = {
+                return await navigator.mediaDevices.getUserMedia({
                     audio: {
                         echoCancellation: true,
                         noiseSuppression: true,
@@ -761,28 +904,28 @@
                     video: withVideo ? {
                         width: { ideal: 1280 },
                         height: { ideal: 720 },
-                        facingMode: 'user'
+                        facingMode
                     } : false
-                };
-                const stream = await navigator.mediaDevices.getUserMedia(constraints);
-                return stream;
+                });
             } catch (err) {
-                console.warn('getUserMedia primary failed, trying fallback:', err);
-                // If video failed (e.g. camera busy or missing), fall back cleanly to audio-only
                 if (withVideo) {
                     try {
                         const audioOnly = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
-                        showToast('📷 Camera unavailable — joined with microphone audio.');
+                        showToast('📷 Camera unavailable — connected with microphone audio.');
                         return audioOnly;
-                    } catch (audioErr) {
-                        showToast('🎙️ Mic/Camera permission denied by browser.');
+                    } catch (_) {
+                        showToast('🎙️ Mic & Camera permissions were blocked by browser.');
                         return null;
                     }
-                } else {
-                    showToast('🎙️ Microphone permission denied by browser.');
-                    return null;
                 }
+                showToast('🎙️ Microphone permission was blocked by browser.');
+                return null;
             }
+        }
+
+        async function startDirectFaceTime(peerTag, peerName, withVideo = true) {
+            openDmRoom(peerTag, peerName);
+            await startCall(withVideo);
         }
 
         async function startCall(withVideo) {
@@ -793,12 +936,15 @@
                 return;
             }
 
-            const stream = await acquireMediaStream(withVideo);
+            const stream = await acquireMediaStream(withVideo, callState.facingMode);
             if (!stream) return;
 
             const hasVideoTrack = stream.getVideoTracks().length > 0;
+            const netChannelId = getNetworkChannelId(state.activeRoomId);
+
             callState.active = true;
             callState.roomId = state.activeRoomId;
+            callState.netChannelId = netChannelId;
             callState.withVideo = hasVideoTrack;
             callState.localStream = stream;
             callState.micMuted = false;
@@ -809,28 +955,34 @@
             updateCallControlsUI();
             renderCallGrid();
 
-            // Announce call & send offers to peers in room / online peers
-            publishPacket({
-                type: 'rtc_signal',
-                signalType: 'call_join',
-                roomId: callState.roomId,
-                withVideo: callState.camEnabled
-            });
-
-            // Initiate WebRTC PeerConnections to active peers
             const targets = getRoomCallTargets(callState.roomId);
-            for (const targetTag of targets) {
-                await createAndSendOffer(targetTag);
+            if (targets.length > 0) {
+                targets.forEach(targetTag => {
+                    publishPacket({
+                        type: 'rtc_signal',
+                        signalType: 'call-invite',
+                        targetTag,
+                        netChannelId,
+                        withVideo: callState.camEnabled
+                    }, targetTag);
+                });
+            } else {
+                // Broadcast room join so anyone in the room can connect
+                publishPacket({
+                    type: 'rtc_signal',
+                    signalType: 'call-invite',
+                    netChannelId,
+                    withVideo: callState.camEnabled
+                });
             }
 
-            // Also send a chat notification in the room
-            postSystemCallNotice(withVideo ? '📹 Started a Video Call' : '📞 Started a Voice Call');
+            postSystemCallNotice(hasVideoTrack ? '📹 Started a FaceTime Video Call' : '📞 Started a Voice Call');
         }
 
         function getRoomCallTargets(roomId) {
             if (roomId.startsWith('dm:')) {
-                const peerTag = roomId.slice(3);
-                return [peerTag];
+                const peerTag = getPeerTagFromDmRoom(roomId);
+                return peerTag ? [peerTag] : [];
             }
             const group = state.groups.find(g => g.id === roomId);
             if (group && !group.isGlobal && group.members && group.members.length) {
@@ -843,18 +995,19 @@
             if (callState.peerConnections[remoteTag]) {
                 try { callState.peerConnections[remoteTag].close(); } catch (_) {}
             }
+            if (!callState.pendingIceCandidates[remoteTag]) {
+                callState.pendingIceCandidates[remoteTag] = [];
+            }
 
             const pc = new RTCPeerConnection(ICE_SERVERS);
             callState.peerConnections[remoteTag] = pc;
 
-            // Attach local audio & video tracks
             if (callState.localStream) {
                 callState.localStream.getTracks().forEach(track => {
                     pc.addTrack(track, callState.localStream);
                 });
             }
 
-            // Receive remote audio/video tracks
             pc.ontrack = (event) => {
                 const [remoteStream] = event.streams;
                 if (remoteStream) {
@@ -869,9 +1022,9 @@
                         type: 'rtc_signal',
                         signalType: 'ice',
                         targetTag: remoteTag,
-                        roomId: callState.roomId,
+                        netChannelId: callState.netChannelId,
                         candidate: event.candidate
-                    });
+                    }, remoteTag);
                 }
             };
 
@@ -879,11 +1032,22 @@
                 if (['disconnected', 'failed', 'closed'].includes(pc.connectionState)) {
                     delete callState.peerConnections[remoteTag];
                     delete callState.remoteStreams[remoteTag];
+                    delete callState.pendingIceCandidates[remoteTag];
                     renderCallGrid();
                 }
             };
 
             return pc;
+        }
+
+        async function flushPendingIceCandidates(remoteTag, pc) {
+            const queue = callState.pendingIceCandidates[remoteTag] || [];
+            callState.pendingIceCandidates[remoteTag] = [];
+            for (const cand of queue) {
+                try {
+                    await pc.addIceCandidate(new RTCIceCandidate(cand));
+                } catch (_) {}
+            }
         }
 
         async function createAndSendOffer(remoteTag) {
@@ -894,108 +1058,166 @@
                 type: 'rtc_signal',
                 signalType: 'offer',
                 targetTag: remoteTag,
-                roomId: callState.roomId,
+                netChannelId: callState.netChannelId,
                 withVideo: callState.camEnabled,
                 sdp: pc.localDescription
-            });
+            }, remoteTag);
         }
 
         async function handleRtcSignal(pkt) {
-            // Direct targeted signal or room broadcast
             if (pkt.targetTag && pkt.targetTag !== state.me.tag) return;
 
-            if (pkt.signalType === 'call_join') {
-                // If we are already in a call in this room, send them an offer
-                if (callState.active && callState.roomId === pkt.roomId) {
+            if (pkt.signalType === 'call-invite') {
+                const netChan = pkt.netChannelId || 'global';
+                if (netChan.startsWith('dm:') && !netChan.includes(state.me.tag)) return;
+
+                // Already active in the same call channel -> immediately send WebRTC offer
+                if (callState.active && callState.netChannelId === netChan) {
                     await createAndSendOffer(pkt.senderTag);
-                } else if (!callState.active && isRoomRelevantToMe(pkt.roomId)) {
-                    // Show incoming call banner
-                    callState.pendingOffer = {
+                    return;
+                }
+
+                if (!callState.active && isNetChannelRelevant(netChan)) {
+                    callState.pendingInvite = {
                         fromTag: pkt.senderTag,
                         fromName: pkt.senderName,
-                        roomId: pkt.roomId,
+                        netChannelId: netChan,
                         withVideo: !!pkt.withVideo
                     };
-                    showIncomingCallBanner(pkt.senderName, pkt.roomId, !!pkt.withVideo);
+                    showIncomingCallBanner(pkt.senderName, !!pkt.withVideo);
+                }
+            } else if (pkt.signalType === 'call-accept' && pkt.targetTag === state.me.tag) {
+                if (callState.active) {
+                    await createAndSendOffer(pkt.senderTag);
                 }
             } else if (pkt.signalType === 'offer' && pkt.targetTag === state.me.tag) {
                 if (!callState.active) {
-                    callState.pendingOffer = {
+                    callState.pendingInvite = {
                         fromTag: pkt.senderTag,
                         fromName: pkt.senderName,
-                        roomId: pkt.roomId,
+                        netChannelId: pkt.netChannelId || getCanonicalDmRoomId(state.me.tag, pkt.senderTag),
                         withVideo: !!pkt.withVideo,
                         sdp: pkt.sdp
                     };
-                    showIncomingCallBanner(pkt.senderName, pkt.roomId, !!pkt.withVideo);
+                    showIncomingCallBanner(pkt.senderName, !!pkt.withVideo);
                     return;
                 }
                 const pc = createPeerConnection(pkt.senderTag);
                 await pc.setRemoteDescription(new RTCSessionDescription(pkt.sdp));
+                await flushPendingIceCandidates(pkt.senderTag, pc);
                 const answer = await pc.createAnswer();
                 await pc.setLocalDescription(answer);
                 publishPacket({
                     type: 'rtc_signal',
                     signalType: 'answer',
                     targetTag: pkt.senderTag,
-                    roomId: callState.roomId,
+                    netChannelId: callState.netChannelId,
                     sdp: pc.localDescription
-                });
+                }, pkt.senderTag);
             } else if (pkt.signalType === 'answer' && pkt.targetTag === state.me.tag) {
                 const pc = callState.peerConnections[pkt.senderTag];
                 if (pc && pkt.sdp) {
                     await pc.setRemoteDescription(new RTCSessionDescription(pkt.sdp));
+                    await flushPendingIceCandidates(pkt.senderTag, pc);
                 }
             } else if (pkt.signalType === 'ice' && pkt.targetTag === state.me.tag) {
                 const pc = callState.peerConnections[pkt.senderTag];
-                if (pc && pkt.candidate) {
-                    try {
-                        await pc.addIceCandidate(new RTCIceCandidate(pkt.candidate));
-                    } catch (_) {}
+                if (pkt.candidate) {
+                    if (pc && pc.remoteDescription && pc.remoteDescription.type) {
+                        try { await pc.addIceCandidate(new RTCIceCandidate(pkt.candidate)); } catch (_) {}
+                    } else {
+                        if (!callState.pendingIceCandidates[pkt.senderTag]) {
+                            callState.pendingIceCandidates[pkt.senderTag] = [];
+                        }
+                        callState.pendingIceCandidates[pkt.senderTag].push(pkt.candidate);
+                    }
                 }
-            } else if (pkt.signalType === 'call_leave') {
+            } else if (pkt.signalType === 'call-leave') {
                 if (callState.peerConnections[pkt.senderTag]) {
                     try { callState.peerConnections[pkt.senderTag].close(); } catch (_) {}
                     delete callState.peerConnections[pkt.senderTag];
                 }
                 delete callState.remoteStreams[pkt.senderTag];
+                delete callState.pendingIceCandidates[pkt.senderTag];
                 renderCallGrid();
             }
         }
 
-        function isRoomRelevantToMe(roomId) {
-            if (roomId === ROOM_GLOBAL) return true;
-            if (roomId === `dm:${state.me.tag}`) return true;
-            if (roomId.startsWith('dm:')) return true;
-            return state.groups.some(g => g.id === roomId);
+        function isNetChannelRelevant(netChan) {
+            if (netChan === 'global') return true;
+            if (netChan.startsWith('dm:')) return netChan.includes(state.me.tag);
+            if (netChan.startsWith('grp:')) {
+                const code = netChan.slice(4);
+                return state.groups.some(g => g.code === code);
+            }
+            return false;
         }
 
-        function showIncomingCallBanner(callerName, roomId, withVideo) {
+        function startRingtone() {
+            stopRingtone();
+            const playChime = () => {
+                try {
+                    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+                    if (!AudioCtx) return;
+                    const ctx = new AudioCtx();
+                    const osc = ctx.createOscillator();
+                    const gain = ctx.createGain();
+                    osc.type = 'sine';
+                    osc.frequency.setValueAtTime(587.33, ctx.currentTime);
+                    osc.frequency.setValueAtTime(880, ctx.currentTime + 0.16);
+                    gain.gain.setValueAtTime(0.08, ctx.currentTime);
+                    gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.45);
+                    osc.connect(gain);
+                    gain.connect(ctx.destination);
+                    osc.start();
+                    osc.stop(ctx.currentTime + 0.46);
+                } catch (_) {}
+            };
+            playChime();
+            callState.ringtoneTimer = setInterval(playChime, 2200);
+        }
+
+        function stopRingtone() {
+            if (callState.ringtoneTimer) {
+                clearInterval(callState.ringtoneTimer);
+                callState.ringtoneTimer = null;
+            }
+        }
+
+        function showIncomingCallBanner(callerName, withVideo) {
             const bar = document.getElementById('incoming-call-bar');
-            document.getElementById('incoming-call-title').textContent = `${callerName} started a ${withVideo ? 'Video' : 'Voice'} Call`;
-            document.getElementById('incoming-call-sub').textContent = withVideo ? '📹 Live Camera & Voice P2P Call' : '📞 Live Voice P2P Call';
+            document.getElementById('incoming-call-title').textContent = `${callerName} is calling (${withVideo ? 'FaceTime Video' : 'Voice Call'})`;
+            document.getElementById('incoming-call-sub').textContent = withVideo ? '📹 Tap Accept to join with your camera & mic' : '📞 Tap Accept to join voice call';
             bar.classList.remove('hidden');
+            startRingtone();
         }
 
         async function acceptIncomingCall() {
-            const pending = callState.pendingOffer;
+            stopRingtone();
+            const pending = callState.pendingInvite;
             document.getElementById('incoming-call-bar').classList.add('hidden');
             if (!pending) return;
-            callState.pendingOffer = null;
+            callState.pendingInvite = null;
 
-            // Switch to the call room if it's a DM or group
-            if (pending.roomId.startsWith('dm:')) {
-                openDmRoom(pending.fromTag, pending.fromName);
-            } else if (state.groups.some(g => g.id === pending.roomId)) {
-                selectRoom(pending.roomId);
+            const localRoomId = resolveLocalRoomId(pending.netChannelId, {
+                senderTag: pending.fromTag,
+                senderName: pending.fromName
+            });
+            if (localRoomId) {
+                if (localRoomId.startsWith('dm:')) {
+                    openDmRoom(pending.fromTag, pending.fromName);
+                } else {
+                    selectRoom(localRoomId);
+                }
             }
 
-            const stream = await acquireMediaStream(pending.withVideo);
+            const stream = await acquireMediaStream(pending.withVideo, callState.facingMode);
             if (!stream) return;
 
             const hasVideoTrack = stream.getVideoTracks().length > 0;
             callState.active = true;
-            callState.roomId = pending.roomId;
+            callState.roomId = state.activeRoomId;
+            callState.netChannelId = pending.netChannelId;
             callState.withVideo = hasVideoTrack;
             callState.localStream = stream;
             callState.micMuted = false;
@@ -1009,22 +1231,29 @@
             if (pending.sdp) {
                 const pc = createPeerConnection(pending.fromTag);
                 await pc.setRemoteDescription(new RTCSessionDescription(pending.sdp));
+                await flushPendingIceCandidates(pending.fromTag, pc);
                 const answer = await pc.createAnswer();
                 await pc.setLocalDescription(answer);
                 publishPacket({
                     type: 'rtc_signal',
                     signalType: 'answer',
                     targetTag: pending.fromTag,
-                    roomId: callState.roomId,
+                    netChannelId: callState.netChannelId,
                     sdp: pc.localDescription
-                });
+                }, pending.fromTag);
             } else {
-                await createAndSendOffer(pending.fromTag);
+                publishPacket({
+                    type: 'rtc_signal',
+                    signalType: 'call-accept',
+                    targetTag: pending.fromTag,
+                    netChannelId: callState.netChannelId
+                }, pending.fromTag);
             }
         }
 
         function declineIncomingCall() {
-            callState.pendingOffer = null;
+            stopRingtone();
+            callState.pendingInvite = null;
             document.getElementById('incoming-call-bar').classList.add('hidden');
         }
 
@@ -1042,27 +1271,23 @@
             const targetState = typeof forceOn === 'boolean' ? forceOn : !callState.camEnabled;
 
             if (targetState) {
-                // Enable or acquire camera track
-                let videoTracks = callState.localStream.getVideoTracks();
+                const videoTracks = callState.localStream.getVideoTracks();
                 if (videoTracks.length > 0 && videoTracks[0].readyState === 'live') {
                     videoTracks.forEach(t => t.enabled = true);
                     callState.camEnabled = true;
                 } else {
-                    // Request camera stream and attach/replace track on active peer connections
                     try {
                         const camStream = await navigator.mediaDevices.getUserMedia({
-                            video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: 'user' }
+                            video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: callState.facingMode }
                         });
                         const newVideoTrack = camStream.getVideoTracks()[0];
                         if (newVideoTrack) {
-                            // Remove any ended old video tracks
                             callState.localStream.getVideoTracks().forEach(old => {
                                 old.stop();
                                 callState.localStream.removeTrack(old);
                             });
                             callState.localStream.addTrack(newVideoTrack);
 
-                            // Replace or add track in every RTCPeerConnection and renegotiate
                             for (const [remoteTag, pc] of Object.entries(callState.peerConnections)) {
                                 const sender = pc.getSenders().find(s => s.track && s.track.kind === 'video');
                                 if (sender) {
@@ -1074,13 +1299,12 @@
                             }
                             callState.camEnabled = true;
                         }
-                    } catch (err) {
-                        showToast('📷 Could not access camera. Check browser permissions.');
+                    } catch (_) {
+                        showToast('📷 Camera permission denied or unavailable.');
                         callState.camEnabled = false;
                     }
                 }
             } else {
-                // Turn camera off cleanly
                 callState.localStream.getVideoTracks().forEach(t => {
                     t.enabled = false;
                 });
@@ -1089,6 +1313,32 @@
 
             updateCallControlsUI();
             renderCallGrid();
+        }
+
+        async function flipCallCamera() {
+            if (!callState.active || !callState.camEnabled || !callState.localStream) return;
+            callState.facingMode = callState.facingMode === 'user' ? 'environment' : 'user';
+            try {
+                const newStream = await navigator.mediaDevices.getUserMedia({
+                    video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: callState.facingMode }
+                });
+                const newTrack = newStream.getVideoTracks()[0];
+                if (!newTrack) return;
+
+                callState.localStream.getVideoTracks().forEach(old => {
+                    old.stop();
+                    callState.localStream.removeTrack(old);
+                });
+                callState.localStream.addTrack(newTrack);
+
+                for (const pc of Object.values(callState.peerConnections)) {
+                    const sender = pc.getSenders().find(s => s.track && s.track.kind === 'video');
+                    if (sender) await sender.replaceTrack(newTrack);
+                }
+                renderCallGrid();
+            } catch (_) {
+                showToast('🔄 Could not switch camera on this device.');
+            }
         }
 
         function toggleCallDeafen() {
@@ -1102,11 +1352,12 @@
         }
 
         function endCall() {
+            stopRingtone();
             if (callState.active) {
                 publishPacket({
                     type: 'rtc_signal',
-                    signalType: 'call_leave',
-                    roomId: callState.roomId
+                    signalType: 'call-leave',
+                    netChannelId: callState.netChannelId
                 });
             }
             if (callState.localStream) {
@@ -1118,6 +1369,7 @@
             });
             callState.peerConnections = {};
             callState.remoteStreams = {};
+            callState.pendingIceCandidates = {};
             callState.active = false;
             callState.camEnabled = false;
             callState.micMuted = false;
@@ -1130,6 +1382,7 @@
         function updateCallControlsUI() {
             const muteBtn = document.getElementById('btn-call-mute');
             const camBtn = document.getElementById('btn-call-cam');
+            const flipBtn = document.getElementById('btn-call-flip');
             const deafBtn = document.getElementById('btn-call-deafen');
             const label = document.getElementById('call-status-label');
 
@@ -1145,12 +1398,16 @@
                     ? 'px-2.5 py-1 rounded-lg bg-indigo-500/35 border border-indigo-400/40 text-indigo-200 text-xs font-semibold'
                     : 'px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-semibold';
             }
+            if (flipBtn) {
+                if (callState.camEnabled) flipBtn.classList.remove('hidden');
+                else flipBtn.classList.add('hidden');
+            }
             if (deafBtn) {
                 deafBtn.textContent = callState.deafened ? '🔕 Undeafen' : '🎧 Deafen';
             }
             if (label) {
                 const count = 1 + Object.keys(callState.remoteStreams).length;
-                label.textContent = `Connected • ${callState.camEnabled ? 'Video Camera Live' : 'Voice Only'} (${count} in call)`;
+                label.textContent = `FaceTime Live • ${callState.camEnabled ? 'Video Camera On' : 'Voice Only'} (${count} connected)`;
             }
         }
 
@@ -1159,7 +1416,6 @@
             if (!grid) return;
             grid.innerHTML = '';
 
-            // 1. Local User Tile (with live <video> camera feed)
             const localTile = createParticipantTile({
                 tag: state.me.tag,
                 name: `${state.me.name} (You)`,
@@ -1169,7 +1425,6 @@
             });
             grid.appendChild(localTile);
 
-            // 2. Remote Participants Tiles
             for (const [remoteTag, stream] of Object.entries(callState.remoteStreams)) {
                 const peerInfo = state.peers[remoteTag] || { name: remoteTag.split('#')[0] };
                 const hasVideo = stream && stream.getVideoTracks().some(t => t.enabled && t.readyState === 'live');
@@ -1196,7 +1451,8 @@
                 videoEl.muted = isLocal ? true : callState.deafened;
                 if (isLocal) {
                     videoEl.dataset.isLocal = 'true';
-                    videoEl.className = `w-full h-full object-cover mirror-video ${hasVideo ? '' : 'hidden'}`;
+                    const mirrorClass = callState.facingMode === 'user' ? 'mirror-video' : '';
+                    videoEl.className = `w-full h-full object-cover ${mirrorClass} ${hasVideo ? '' : 'hidden'}`;
                 } else {
                     videoEl.className = `w-full h-full object-cover ${hasVideo ? '' : 'hidden'}`;
                 }
@@ -1230,9 +1486,11 @@
         }
 
         function postSystemCallNotice(text) {
+            const netChannelId = getNetworkChannelId(state.activeRoomId);
             const msg = {
                 id: 'sys-' + Date.now() + '-' + Math.random().toString(16).slice(2, 6),
                 roomId: state.activeRoomId,
+                netChannelId,
                 senderTag: state.me.tag,
                 senderName: state.me.name,
                 text,
@@ -1243,7 +1501,7 @@
             state.messages[state.activeRoomId].push(msg);
             saveState();
             renderMessages();
-            publishPacket({ type: 'chat_msg', message: msg });
+            publishPacket({ type: 'chat_msg', netChannelId, message: msg });
         }
 
         /* ============================================================================
@@ -1276,7 +1534,6 @@
             list.innerHTML = '';
 
             if (state.sidebarTab === 'chats') {
-                // Groups & Global Lounge
                 state.groups.forEach(group => {
                     const active = state.activeRoomId === group.id;
                     const item = document.createElement('button');
@@ -1288,33 +1545,49 @@
                         </div>
                         <div class="min-w-0 flex-1">
                             <div class="font-bold truncate">${escapeHtml(group.name)}</div>
-                            <div class="text-[10px] text-zinc-400 truncate">${group.isGlobal ? 'Public Room' : `Code: ${group.code}`}</div>
+                            <div class="text-[10px] text-zinc-400 truncate">${group.isGlobal ? 'Global Room (All Devices)' : `Code: ${group.code}`}</div>
                         </div>
                     `;
                     list.appendChild(item);
                 });
 
-                // Direct Messages with Friends
-                if (state.friends.length > 0) {
+                // Collect DMs from friends + any active DM message threads
+                const dmPeersMap = new Map();
+                state.friends.forEach(f => dmPeersMap.set(f.tag, f.name));
+                Object.keys(state.messages).forEach(rId => {
+                    if (rId.startsWith('dm:')) {
+                        const pTag = getPeerTagFromDmRoom(rId);
+                        if (pTag && !dmPeersMap.has(pTag)) {
+                            const pName = (state.peers[pTag] && state.peers[pTag].name) || pTag.split('#')[0];
+                            dmPeersMap.set(pTag, pName);
+                        }
+                    }
+                });
+
+                if (dmPeersMap.size > 0) {
                     const header = document.createElement('div');
                     header.className = 'pt-2 pb-1 px-1 text-[10px] font-extrabold uppercase tracking-wider text-zinc-500';
-                    header.textContent = 'Direct Messages';
+                    header.textContent = 'Direct Messages & FaceTime';
                     list.appendChild(header);
 
-                    state.friends.forEach(f => {
-                        const dmId = `dm:${f.tag}`;
+                    dmPeersMap.forEach((pName, pTag) => {
+                        const dmId = getCanonicalDmRoomId(state.me.tag, pTag);
                         const active = state.activeRoomId === dmId;
-                        const item = document.createElement('button');
-                        item.onclick = () => openDmRoom(f.tag, f.name);
-                        item.className = `w-full p-2.5 rounded-xl flex items-center gap-2.5 text-left transition ${active ? 'bg-indigo-500/25 border border-indigo-400/35 text-white' : 'hover:bg-white/5 text-zinc-300'}`;
+                        const isOnline = !!state.peers[pTag];
+                        const item = document.createElement('div');
+                        item.className = `w-full p-2 rounded-xl flex items-center justify-between gap-2 transition ${active ? 'bg-indigo-500/25 border border-indigo-400/35 text-white' : 'hover:bg-white/5 text-zinc-300'}`;
                         item.innerHTML = `
-                            <div class="w-8 h-8 rounded-full bg-white/10 flex items-center justify-center font-extrabold text-xs shrink-0">
-                                ${escapeHtml(f.name[0].toUpperCase())}
-                            </div>
-                            <div class="min-w-0 flex-1">
-                                <div class="font-bold truncate">${escapeHtml(f.name)}</div>
-                                <div class="text-[10px] text-zinc-400 mono truncate">${escapeHtml(f.tag)}</div>
-                            </div>
+                            <button onclick="openDmRoom('${escapeHtml(pTag)}', '${escapeHtml(pName)}')" class="flex items-center gap-2.5 min-w-0 flex-1 text-left">
+                                <div class="relative w-8 h-8 rounded-full bg-white/10 flex items-center justify-center font-extrabold text-xs shrink-0">
+                                    ${escapeHtml((pName || 'U')[0].toUpperCase())}
+                                    <span class="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full border-2 border-zinc-950 ${isOnline ? 'bg-emerald-400' : 'bg-zinc-500'}"></span>
+                                </div>
+                                <div class="min-w-0 flex-1">
+                                    <div class="font-bold truncate">${escapeHtml(pName)}</div>
+                                    <div class="text-[10px] text-zinc-400 mono truncate">${escapeHtml(pTag)}</div>
+                                </div>
+                            </button>
+                            <button onclick="startDirectFaceTime('${escapeHtml(pTag)}', '${escapeHtml(pName)}', true)" class="p-1.5 rounded-lg bg-indigo-500/20 hover:bg-indigo-500/40 text-indigo-200 text-xs shrink-0" title="FaceTime Video Call">📹</button>
                         `;
                         list.appendChild(item);
                     });
@@ -1344,7 +1617,7 @@
                 }
 
                 if (state.friends.length === 0 && state.incomingRequests.length === 0) {
-                    list.innerHTML = `<div class="p-4 text-center text-zinc-400">No friends added yet. Click <strong>+ Add Friend</strong> above!</div>`;
+                    list.innerHTML = `<div class="p-4 text-center text-zinc-400">No friends added yet. Check the <strong>Online</strong> tab to chat or FaceTime anyone logged in!</div>`;
                 } else {
                     state.friends.forEach(f => {
                         const row = document.createElement('div');
@@ -1354,13 +1627,15 @@
                                 <div class="font-bold text-white truncate">${escapeHtml(f.name)}</div>
                                 <div class="mono text-[10px] text-zinc-400">${escapeHtml(f.tag)}</div>
                             </div>
-                            <button onclick="openDmRoom('${escapeHtml(f.tag)}', '${escapeHtml(f.name)}')" class="px-2.5 py-1 rounded-lg accent-btn text-white font-bold text-[10px]">Chat</button>
+                            <div class="flex items-center gap-1 shrink-0">
+                                <button onclick="openDmRoom('${escapeHtml(f.tag)}', '${escapeHtml(f.name)}')" class="px-2 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-white font-bold text-[10px]">Text</button>
+                                <button onclick="startDirectFaceTime('${escapeHtml(f.tag)}', '${escapeHtml(f.name)}', true)" class="px-2 py-1 rounded-lg accent-btn text-white font-bold text-[10px]">📹 FaceTime</button>
+                            </div>
                         `;
                         list.appendChild(row);
                     });
                 }
             } else if (state.sidebarTab === 'discover') {
-                // Show Self + Online Peers
                 const allUsers = [
                     { ...state.me, isMe: true },
                     ...Object.values(state.peers)
@@ -1370,10 +1645,19 @@
                     row.className = 'p-2.5 rounded-xl bg-white/5 border border-white/10 flex items-center justify-between gap-2';
                     row.innerHTML = `
                         <div class="min-w-0">
-                            <div class="font-bold text-white truncate">${escapeHtml(u.name)} ${u.isMe ? '(You)' : ''}</div>
+                            <div class="flex items-center gap-1.5">
+                                <span class="w-2 h-2 rounded-full bg-emerald-400 shrink-0"></span>
+                                <span class="font-bold text-white truncate">${escapeHtml(u.name)} ${u.isMe ? '(You)' : ''}</span>
+                            </div>
                             <div class="mono text-[10px] text-indigo-300 truncate">${escapeHtml(u.tag)}</div>
                         </div>
-                        ${u.isMe ? '' : `<button onclick="sendQuickFriendReq('${escapeHtml(u.tag)}', '${escapeHtml(u.name)}')" class="px-2.5 py-1 rounded-lg bg-indigo-500/25 hover:bg-indigo-500/40 text-indigo-200 font-bold text-[10px]">+ Add</button>`}
+                        ${u.isMe ? '' : `
+                            <div class="flex items-center gap-1 shrink-0">
+                                <button onclick="openDmRoom('${escapeHtml(u.tag)}', '${escapeHtml(u.name)}')" class="px-2 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-white font-bold text-[10px]" title="Direct Message">💬</button>
+                                <button onclick="startDirectFaceTime('${escapeHtml(u.tag)}', '${escapeHtml(u.name)}', true)" class="px-2 py-1 rounded-lg accent-btn text-white font-bold text-[10px]" title="FaceTime Video Call">📹</button>
+                                <button onclick="sendQuickFriendReq('${escapeHtml(u.tag)}', '${escapeHtml(u.name)}')" class="px-2 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/35 text-emerald-200 font-bold text-[10px]" title="Add Friend">+</button>
+                            </div>
+                        `}
                     `;
                     list.appendChild(row);
                 });
@@ -1383,7 +1667,7 @@
         function updateOnlineDirectoryUI() {
             const countEl = document.getElementById('online-count');
             if (countEl) countEl.textContent = 1 + Object.keys(state.peers).length;
-            if (state.sidebarTab === 'discover') renderSidebar();
+            if (state.sidebarTab === 'discover' || state.sidebarTab === 'chats') renderSidebar();
         }
 
         function selectRoom(roomId) {
@@ -1392,7 +1676,7 @@
             document.getElementById('active-chat-avatar').textContent = group.isGlobal ? '🌐' : '👥';
             document.getElementById('active-chat-title').textContent = group.name;
             document.getElementById('active-chat-subtitle').textContent = group.isGlobal
-                ? 'Public community room • Text, files, links, GIFs & calls'
+                ? 'Public cross-device room • Text, files, GIFs & FaceTime calls'
                 : `Private Group • ${group.members.length + 1} members`;
 
             const codePill = document.getElementById('active-chat-code-pill');
@@ -1412,14 +1696,15 @@
         }
 
         function openDmRoom(peerTag, peerName) {
-            const dmId = `dm:${peerTag}`;
+            const dmId = getCanonicalDmRoomId(state.me.tag, peerTag);
+            const displayName = peerName || (state.peers[peerTag] && state.peers[peerTag].name) || peerTag.split('#')[0];
             state.activeRoomId = dmId;
-            document.getElementById('active-chat-avatar').textContent = (peerName || 'U')[0].toUpperCase();
-            document.getElementById('active-chat-title').textContent = peerName || peerTag;
-            document.getElementById('active-chat-subtitle').textContent = `Direct Message • ${peerTag}`;
+            document.getElementById('active-chat-avatar').textContent = (displayName || 'U')[0].toUpperCase();
+            document.getElementById('active-chat-title').textContent = displayName;
+            document.getElementById('active-chat-subtitle').textContent = `Direct Message & FaceTime • ${peerTag}`;
             document.getElementById('active-chat-code-pill').classList.add('hidden');
             document.getElementById('btn-invite-to-group').classList.add('hidden');
-            document.getElementById('msg-input').placeholder = `Message @${peerName || peerTag}...`;
+            document.getElementById('msg-input').placeholder = `Message @${displayName}...`;
             renderSidebar();
             renderMessages();
             closeMobileDrawer();
@@ -1448,7 +1733,7 @@
                 saveState();
                 renderSidebar();
             }
-            publishPacket({ type: 'friend_request', targetTag: tag });
+            publishPacket({ type: 'friend_request', targetTag: tag }, tag);
             showToast(`✅ Friend request sent to ${tag}`);
         }
 
@@ -1461,7 +1746,7 @@
             }
             saveState();
             renderSidebar();
-            publishPacket({ type: 'friend_accept', targetTag: req.tag });
+            publishPacket({ type: 'friend_accept', targetTag: req.tag }, req.tag);
             showToast(`🎉 You are now friends with ${req.tag}`);
         }
 
@@ -1486,7 +1771,7 @@
             state.groups.push(group);
             saveState();
             checked.forEach(targetTag => {
-                publishPacket({ type: 'group_invite', targetTag, group });
+                publishPacket({ type: 'group_invite', targetTag, group }, targetTag);
             });
             nameInput.value = '';
             closeModal('group-modal');
@@ -1562,9 +1847,11 @@
             const text = customPayload.text !== undefined ? customPayload.text : (input.value || '').trim();
             if (!text && !customPayload.imageUrl && !customPayload.fileData) return;
 
+            const netChannelId = getNetworkChannelId(state.activeRoomId);
             const msg = {
                 id: 'msg-' + Date.now() + '-' + Math.random().toString(16).slice(2, 7),
                 roomId: state.activeRoomId,
+                netChannelId,
                 senderTag: state.me.tag,
                 senderName: state.me.name,
                 text,
@@ -1578,7 +1865,9 @@
             state.messages[state.activeRoomId].push(msg);
             saveState();
             renderMessages();
-            publishPacket({ type: 'chat_msg', message: msg });
+
+            const directPeer = state.activeRoomId.startsWith('dm:') ? getPeerTagFromDmRoom(state.activeRoomId) : null;
+            publishPacket({ type: 'chat_msg', netChannelId, message: msg }, directPeer);
 
             if (customPayload.text === undefined) input.value = '';
             clearReplyTarget();
@@ -1647,7 +1936,9 @@
 
         let typingTimeout = null;
         function notifyTyping() {
-            publishPacket({ type: 'typing', roomId: state.activeRoomId });
+            const netChannelId = getNetworkChannelId(state.activeRoomId);
+            const directPeer = state.activeRoomId.startsWith('dm:') ? getPeerTagFromDmRoom(state.activeRoomId) : null;
+            publishPacket({ type: 'typing', netChannelId }, directPeer);
         }
 
         function showRemoteTyping(name) {
@@ -1794,7 +2085,8 @@
            PROFILE, BACKGROUND STUDIO & CHRISTMAS EVENT MODE
         ============================================================================ */
         function saveProfileSettings() {
-            const nameVal = (document.getElementById('profile-name-input').value || '').trim();
+            const oldTag = state.me.tag;
+            const nameVal = (document.getElementById('profile-name-input').value || '').trim().replace(/#/g, '');
             const presenceVal = document.getElementById('profile-presence-select').value;
             const statusVal = (document.getElementById('profile-status-input').value || '').trim();
 
@@ -1805,11 +2097,12 @@
             state.me.presence = presenceVal;
             state.me.status = statusVal || 'Online';
 
+            subscribePersonalSignalTopic(oldTag, state.me.tag);
             saveState();
             updateIdentityUI();
-            broadcastPresence();
+            broadcastPresence('hello');
             closeModal('profile-modal');
-            showToast('Profile updated!');
+            showToast('Profile updated across all devices!');
         }
 
         function updateIdentityUI() {
@@ -1885,7 +2178,12 @@
             const canvas = document.getElementById('snow-canvas');
             const badge = document.getElementById('christmas-badge');
             const banner = document.getElementById('christmas-banner');
+            const bannerText = document.getElementById('christmas-banner-text');
             const btn = document.getElementById('btn-toggle-christmas');
+
+            if (bannerText && state.christmasBannerText) {
+                bannerText.textContent = state.christmasBannerText;
+            }
 
             if (state.christmasMode) {
                 document.body.classList.add('christmas-mode');
@@ -1903,6 +2201,15 @@
                 if (snowAnimId) cancelAnimationFrame(snowAnimId);
             }
             saveState();
+        }
+
+        function updateChristmasBannerText() {
+            const val = (document.getElementById('admin-banner-input').value || '').trim();
+            if (!val) return;
+            state.christmasBannerText = val;
+            document.getElementById('christmas-banner-text').textContent = val;
+            saveState();
+            showToast('Holiday banner updated!');
         }
 
         function startSnowfall() {
@@ -1974,7 +2281,7 @@
                 group.members.push(targetTag);
                 saveState();
             }
-            publishPacket({ type: 'group_invite', targetTag, group });
+            publishPacket({ type: 'group_invite', targetTag, group }, targetTag);
             showToast(`📨 Invited ${targetTag} to ${group.name}`);
         }
 
@@ -1989,6 +2296,8 @@
                     ? 'Ready (WebRTC Camera & Mic Supported)'
                     : 'Unavailable (Requires HTTPS or Localhost)';
             }
+            const bannerInput = document.getElementById('admin-banner-input');
+            if (bannerInput) bannerInput.value = state.christmasBannerText;
             openModal('admin-modal');
         }
 
@@ -2053,6 +2362,7 @@
                     groups: state.groups,
                     messages: state.messages,
                     christmasMode: state.christmasMode,
+                    christmasBannerText: state.christmasBannerText,
                     bgSettings: state.bgSettings
                 }));
             } catch (_) {}
@@ -2069,6 +2379,7 @@
                     if (Array.isArray(parsed.groups) && parsed.groups.length) state.groups = parsed.groups;
                     if (parsed.messages) state.messages = parsed.messages;
                     if (typeof parsed.christmasMode === 'boolean') state.christmasMode = parsed.christmasMode;
+                    if (parsed.christmasBannerText) state.christmasBannerText = parsed.christmasBannerText;
                     if (parsed.bgSettings) state.bgSettings = { ...state.bgSettings, ...parsed.bgSettings };
                 }
             } catch (_) {}
@@ -2076,9 +2387,9 @@
             if (!state.me.id) {
                 const disc = String(Math.floor(1000 + Math.random() * 9000));
                 state.me.id = 'u-' + disc;
-                state.me.name = 'Guest';
+                state.me.name = 'User';
                 state.me.discriminator = disc;
-                state.me.tag = `Guest#${disc}`;
+                state.me.tag = `User#${disc}`;
                 saveState();
             }
         }
@@ -2092,7 +2403,6 @@
             renderMessages();
             initRealtimeMesh();
 
-            // Check ?add=Name#1234 query param
             const params = new URLSearchParams(window.location.search);
             const addTag = params.get('add');
             if (addTag && addTag.includes('#') && addTag !== state.me.tag) {
