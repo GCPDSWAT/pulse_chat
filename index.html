@@ -2867,14 +2867,16 @@
                         item.className = `w-full p-2 rounded-xl flex items-center justify-between gap-2 transition ${active ? 'bg-indigo-500/25 border border-indigo-400/35 text-white' : hasUnread ? 'bg-rose-500/10 border border-rose-500/30 text-white' : 'hover:bg-white/5 text-zinc-300'}`;
                         item.innerHTML = `
                             <button onclick="openDmRoom('${escapeHtml(pTag)}', '${escapeHtml(profile.name)}')" class="flex items-center gap-2.5 min-w-0 flex-1 text-left">
-                                <div class="relative w-8 h-8 rounded-full flex items-center justify-center font-extrabold text-xs text-white shrink-0 overflow-hidden" style="background:${profile.accentColor || '#6366f1'};">
-                                    ${renderAvatarInnerHtml(profile)}
+                                <div class="relative w-8 h-8 shrink-0">
+                                    <div class="w-8 h-8 rounded-full flex items-center justify-center font-extrabold text-xs text-white overflow-hidden" style="background:${profile.accentColor || '#6366f1'};">
+                                        ${renderAvatarInnerHtml(profile)}
+                                    </div>
+                                    ${hasUnread ? '<span class="absolute -top-1 -right-1 w-3.5 h-3.5 rounded-full bg-red-500 ring-2 ring-zinc-950 shadow-[0_0_8px_rgba(239,68,68,0.9)] animate-pulse z-10" title="New message"></span>' : ''}
                                     <span class="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full border-2 border-zinc-950 ${isOnline ? 'bg-emerald-400' : 'bg-zinc-500'}"></span>
                                 </div>
                                 <div class="min-w-0 flex-1">
                                     <div class="flex items-center gap-1.5">
                                         <span class="font-bold truncate">${escapeHtml(profile.name)}</span>
-                                        ${hasUnread ? '<span class="w-2.5 h-2.5 rounded-full bg-rose-500 animate-pulse shrink-0" title="New message"></span>' : ''}
                                     </div>
                                     <div class="text-[10px] text-zinc-400 truncate">${escapeHtml(profile.status || pTag)}</div>
                                 </div>
@@ -2923,13 +2925,15 @@
                         row.className = 'p-2.5 rounded-xl bg-white/5 border border-white/10 flex items-center justify-between gap-2';
                         row.innerHTML = `
                             <div class="flex items-center gap-2 min-w-0 cursor-pointer" onclick="openUserProfileModal('${escapeHtml(f.tag)}', '${escapeHtml(profile.name)}')">
-                                <div class="w-7 h-7 rounded-full flex items-center justify-center font-extrabold text-[11px] text-white shrink-0 overflow-hidden" style="background:${profile.accentColor || '#6366f1'};">
-                                    ${renderAvatarInnerHtml(profile)}
+                                <div class="relative w-7 h-7 shrink-0">
+                                    <div class="w-7 h-7 rounded-full flex items-center justify-center font-extrabold text-[11px] text-white overflow-hidden" style="background:${profile.accentColor || '#6366f1'};">
+                                        ${renderAvatarInnerHtml(profile)}
+                                    </div>
+                                    ${hasUnread ? '<span class="absolute -top-1 -right-1 w-3.5 h-3.5 rounded-full bg-red-500 ring-2 ring-zinc-950 shadow-[0_0_8px_rgba(239,68,68,0.9)] animate-pulse z-10" title="New message"></span>' : ''}
                                 </div>
                                 <div class="min-w-0">
                                     <div class="flex items-center gap-1.5">
                                         <span class="font-bold text-white truncate">${escapeHtml(profile.name)}</span>
-                                        ${hasUnread ? '<span class="w-2.5 h-2.5 rounded-full bg-rose-500 animate-pulse shrink-0" title="New message"></span>' : ''}
                                     </div>
                                     <div class="mono text-[10px] text-zinc-400 truncate">${escapeHtml(f.tag)}</div>
                                 </div>
@@ -2976,14 +2980,16 @@
                     row.className = 'p-2.5 rounded-xl bg-white/5 border border-white/10 flex items-center justify-between gap-2';
                     row.innerHTML = `
                         <div class="flex items-center gap-2 min-w-0 cursor-pointer" onclick="openUserProfileModal('${escapeHtml(u.tag)}', '${escapeHtml(profile.name)}')">
-                            <div class="relative w-7 h-7 rounded-full flex items-center justify-center font-extrabold text-[11px] text-white shrink-0 overflow-hidden" style="background:${profile.accentColor || '#6366f1'};">
-                                ${renderAvatarInnerHtml(profile)}
+                            <div class="relative w-7 h-7 shrink-0">
+                                <div class="w-7 h-7 rounded-full flex items-center justify-center font-extrabold text-[11px] text-white overflow-hidden" style="background:${profile.accentColor || '#6366f1'};">
+                                    ${renderAvatarInnerHtml(profile)}
+                                </div>
+                                ${hasUnread ? '<span class="absolute -top-1 -right-1 w-3.5 h-3.5 rounded-full bg-red-500 ring-2 ring-zinc-950 shadow-[0_0_8px_rgba(239,68,68,0.9)] animate-pulse z-10" title="New message"></span>' : ''}
                                 <span class="absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full bg-emerald-400"></span>
                             </div>
                             <div class="min-w-0">
                                 <div class="flex items-center gap-1.5">
                                     <span class="font-bold text-white truncate">${escapeHtml(profile.name)} ${u.isMe ? '(You)' : ''}</span>
-                                    ${hasUnread ? '<span class="w-2.5 h-2.5 rounded-full bg-rose-500 animate-pulse shrink-0" title="New message"></span>' : ''}
                                 </div>
                                 <div class="text-[10px] text-zinc-400 truncate">${escapeHtml(profile.status || u.tag)}</div>
                             </div>
@@ -3708,7 +3714,7 @@
                 badge: '⚔️ Action / Multiplayer',
                 desc: 'Modern warfare action combat.',
                 // PASTE YOUR WW3 URL BELOW:
-                url: 'https://gcpdswat.github.io/WW3/'
+                url: 'gcpdswat.github.io/WW3/'
             },
             {
                 id: 'boat-sim',
@@ -3732,7 +3738,7 @@
             },
             {
                 id: 'minecraft',
-                title: 'Minecraft 1.8',
+                title: 'Minecraft Classic',
                 category: 'classic',
                 multiplayer: true,
                 badge: '⛏️ Sandbox Multiplayer',
