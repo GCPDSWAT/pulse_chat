@@ -248,6 +248,12 @@
                 <span id="notif-status-dot" class="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-amber-400"></span>
             </button>
 
+            <!-- Games & Multiplayer Arcade Button -->
+            <button onclick="openModal('games-modal')" class="px-2.5 py-1.5 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/30 text-emerald-200 text-xs font-bold flex items-center gap-1 transition" title="Play Games & Multiplayer">
+                <span>🎮</span>
+                <span class="hidden sm:inline">Games</span>
+            </button>
+
             <!-- Custom Background Studio Button -->
             <button onclick="openModal('bg-modal')" class="p-2 rounded-xl bg-white/5 hover:bg-white/15 border border-white/10 text-xs font-semibold transition" title="Custom Website Background">
                 🎨
@@ -825,6 +831,50 @@
                 <div><strong class="text-zinc-200">Global Cloud Relay:</strong> <span id="admin-mesh-info">Active</span></div>
                 <div><strong class="text-zinc-200">NAT Traversal:</strong> <span class="text-emerald-300">STUN + TURN Global Relay Ready</span></div>
                 <div><strong class="text-zinc-200">Camera & Mic API:</strong> <span id="admin-media-info">Checking...</span></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ==================== MODAL: GAMES & MULTIPLAYER ARCADE ==================== -->
+    <div id="games-modal" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-3 sm:p-5" onclick="if(event.target===this) closeGamesModal()">
+        <div class="glass-card rounded-3xl p-4 sm:p-6 w-full max-w-4xl max-h-[92vh] flex flex-col gap-3.5 shadow-2xl border border-white/15">
+            <!-- Header -->
+            <div class="flex items-center justify-between gap-2 shrink-0">
+                <div class="flex items-center gap-2">
+                    <span class="text-xl">🎮</span>
+                    <h3 class="text-base sm:text-lg font-extrabold text-white">PulseChat Arcade & Multiplayer</h3>
+                </div>
+                <div class="flex items-center gap-2">
+                    <button id="btn-back-to-arcade" onclick="showGamesLobby()" class="hidden px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-bold text-white">← All Games</button>
+                    <button onclick="closeGamesModal()" class="px-2.5 py-1 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-bold text-white">✕</button>
+                </div>
+            </div>
+
+            <!-- Category Filter Pills -->
+            <div id="games-filter-bar" class="flex items-center gap-1.5 overflow-x-auto text-xs font-bold shrink-0 pb-1">
+                <button onclick="filterGamesList('all')" class="px-3 py-1.5 rounded-xl bg-indigo-500/30 text-indigo-200 border border-indigo-400/30 shrink-0">All Games</button>
+                <button onclick="filterGamesList('multiplayer')" class="px-3 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 text-zinc-300 shrink-0">👥 Multiplayer</button>
+                <button onclick="filterGamesList('action')" class="px-3 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 text-zinc-300 shrink-0">⚔️ Action & Sim</button>
+                <button onclick="filterGamesList('classic')" class="px-3 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 text-zinc-300 shrink-0">🎱 Classic & Sandbox</button>
+            </div>
+
+            <!-- Games Grid Lobby -->
+            <div id="games-lobby-grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 overflow-y-auto pr-1"></div>
+
+            <!-- Active Game Viewport (Iframe or Built-in Multiplayer) -->
+            <div id="active-game-stage" class="hidden flex-1 flex flex-col min-h-[380px] sm:min-h-[460px] rounded-2xl overflow-hidden border border-white/15 bg-black/70">
+                <div class="px-3.5 py-2 bg-white/5 border-b border-white/10 flex items-center justify-between text-xs shrink-0">
+                    <span id="active-game-name" class="font-extrabold text-indigo-300">Game</span>
+                    <div class="flex items-center gap-2">
+                        <button onclick="inviteRoomToCurrentGame()" class="px-2.5 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/35 text-emerald-200 font-bold">📨 Invite Chat to Play</button>
+                        <a id="active-game-ext-link" href="#" target="_blank" rel="noopener" class="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-zinc-200 font-bold">↗ New Tab</a>
+                    </div>
+                </div>
+                <!-- Embedded Web Game Iframe -->
+                <iframe id="game-embed-frame" src="" class="hidden w-full flex-1 border-0 bg-black" allowfullscreen allow="autoplay; fullscreen; gamepad"></iframe>
+
+                <!-- Built-In Live Multiplayer Arena (Syncs over PulseChat Internet Mesh) -->
+                <div id="builtin-mp-arena" class="hidden flex-1 p-4 flex flex-col items-center justify-center gap-4 text-center"></div>
             </div>
         </div>
     </div>
@@ -2075,6 +2125,10 @@
                         roomId: pkt.group.id
                     });
                 }
+            } else if (pkt.type === 'game_sync' && pkt.state) {
+                mpGameState = pkt.state;
+                if (currentLaunchedGame && currentLaunchedGame.builtin === 'ttt') renderMultiplayerTTT();
+                if (currentLaunchedGame && currentLaunchedGame.builtin === 'c4') renderMultiplayerC4();
             } else if (pkt.type === 'rtc_signal') {
                 handleRtcSignal(pkt);
             }
@@ -3642,6 +3696,288 @@
         /* ============================================================================
            UTILITIES, MODALS & INITIALIZATION
         ============================================================================ */
+        /* ============================================================================
+           GAMES ARCADE & MULTIPLAYER ENGINE
+        ============================================================================ */
+        const GAMES_CATALOG = [
+            {
+                id: 'ww3',
+                title: 'WW3',
+                category: 'action',
+                multiplayer: true,
+                badge: '⚔️ Action / Multiplayer',
+                desc: 'Modern warfare action combat.',
+                // PASTE YOUR WW3 URL BELOW:
+                url: 'PASTE_YOUR_WW3_URL_HERE'
+            },
+            {
+                id: 'boat-sim',
+                title: 'Boat Simulator',
+                category: 'action',
+                multiplayer: false,
+                badge: '🚤 Simulator',
+                desc: 'Drive, steer, and explore open waters.',
+                // PASTE YOUR BOAT SIMULATOR URL BELOW:
+                url: 'PASTE_YOUR_BOAT_SIMULATOR_URL_HERE'
+            },
+            {
+                id: 'ngon',
+                title: 'n-gon',
+                category: 'action',
+                multiplayer: false,
+                badge: '🔷 Physics Shooter',
+                desc: '2D physics roguelite shooter.',
+                // PASTE YOUR N-GON URL BELOW (default official link included):
+                url: 'https://landgreen.github.io/n-gon/'
+            },
+            {
+                id: 'minecraft',
+                title: 'Minecraft Classic',
+                category: 'classic',
+                multiplayer: true,
+                badge: '⛏️ Sandbox Multiplayer',
+                desc: 'Build blocks with friends in your browser.',
+                url: 'https://classic.minecraft.net/'
+            },
+            {
+                id: 'pool',
+                title: '8-Ball Pool (2-Player)',
+                category: 'classic',
+                multiplayer: true,
+                badge: '🎱 2P Pass & Play / Online',
+                desc: 'Built-in interactive 8-Ball Pool table.',
+                builtin: 'pool'
+            },
+            {
+                id: 'mp-ttt',
+                title: 'Live Multiplayer Tic-Tac-Toe',
+                category: 'multiplayer',
+                multiplayer: true,
+                badge: '🌐 Live Chat Sync',
+                desc: 'Play live against anyone in your active PulseChat room!',
+                builtin: 'ttt'
+            },
+            {
+                id: 'mp-connect4',
+                title: 'Live Multiplayer Connect 4',
+                category: 'multiplayer',
+                multiplayer: true,
+                badge: '🔴🟡 Live Chat Sync',
+                desc: 'Drop discs in real-time with friends in chat.',
+                builtin: 'c4'
+            }
+        ];
+
+        let currentLaunchedGame = null;
+        let mpGameState = {
+            tttBoard: Array(9).fill(''),
+            tttTurn: 'X',
+            c4Board: Array(42).fill(''),
+            c4Turn: 'R'
+        };
+
+        function renderGamesLobby(filter = 'all') {
+            const grid = document.getElementById('games-lobby-grid');
+            if (!grid) return;
+            grid.innerHTML = '';
+            const items = GAMES_CATALOG.filter(g => {
+                if (filter === 'all') return true;
+                if (filter === 'multiplayer') return g.multiplayer;
+                return g.category === filter;
+            });
+
+            items.forEach(game => {
+                const needsUrl = game.url && game.url.startsWith('PASTE_YOUR_');
+                const card = document.createElement('div');
+                card.className = 'p-4 rounded-2xl bg-white/5 hover:bg-white/10 border border-white/10 flex flex-col justify-between gap-3 transition';
+                card.innerHTML = `
+                    <div>
+                        <div class="flex items-center justify-between gap-2 mb-1.5">
+                            <span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-indigo-500/20 text-indigo-300 border border-indigo-400/30">${game.badge}</span>
+                            ${game.multiplayer ? '<span class="text-[10px] font-bold text-emerald-300">● Multiplayer</span>' : ''}
+                        </div>
+                        <h4 class="text-sm font-extrabold text-white">${escapeHtml(game.title)}</h4>
+                        <p class="text-xs text-zinc-400 mt-1">${escapeHtml(game.desc)}</p>
+                    </div>
+                    <button onclick="launchGame('${game.id}')" class="w-full py-2 rounded-xl accent-btn hover:opacity-95 text-white font-extrabold text-xs shadow">
+                        ${needsUrl ? '⚠️ Paste URL in Code to Play' : '▶ Play Now'}
+                    </button>
+                `;
+                grid.appendChild(card);
+            });
+        }
+
+        function filterGamesList(cat) {
+            renderGamesLobby(cat);
+        }
+
+        function showGamesLobby() {
+            currentLaunchedGame = null;
+            document.getElementById('games-lobby-grid').classList.remove('hidden');
+            document.getElementById('games-filter-bar').classList.remove('hidden');
+            document.getElementById('active-game-stage').classList.add('hidden');
+            document.getElementById('btn-back-to-arcade').classList.add('hidden');
+            document.getElementById('game-embed-frame').src = '';
+        }
+
+        function closeGamesModal() {
+            showGamesLobby();
+            closeModal('games-modal');
+        }
+
+        function launchGame(gameId) {
+            const game = GAMES_CATALOG.find(g => g.id === gameId);
+            if (!game) return;
+            if (game.url && game.url.startsWith('PASTE_YOUR_')) {
+                showToast(`Paste your ${game.title} URL into GAMES_CATALOG in the code first!`);
+                return;
+            }
+            currentLaunchedGame = game;
+            document.getElementById('games-lobby-grid').classList.add('hidden');
+            document.getElementById('games-filter-bar').classList.add('hidden');
+            document.getElementById('active-game-stage').classList.remove('hidden');
+            document.getElementById('btn-back-to-arcade').classList.remove('hidden');
+            document.getElementById('active-game-name').textContent = game.title;
+
+            const iframe = document.getElementById('game-embed-frame');
+            const arena = document.getElementById('builtin-mp-arena');
+            const extLink = document.getElementById('active-game-ext-link');
+
+            if (game.builtin) {
+                iframe.classList.add('hidden');
+                iframe.src = '';
+                extLink.classList.add('hidden');
+                arena.classList.remove('hidden');
+                if (game.builtin === 'ttt') renderMultiplayerTTT();
+                else if (game.builtin === 'c4') renderMultiplayerC4();
+                else if (game.builtin === 'pool') renderBuiltInPool();
+            } else {
+                arena.classList.add('hidden');
+                extLink.classList.remove('hidden');
+                extLink.href = game.url;
+                iframe.classList.remove('hidden');
+                iframe.src = game.url;
+            }
+        }
+
+        function inviteRoomToCurrentGame() {
+            if (!currentLaunchedGame) return;
+            sendMessage({ text: `🎮 Join me in ${currentLaunchedGame.title}! Click 🎮 Games at the top to play together!` });
+            showToast(`Sent game invite to chat!`);
+        }
+
+        /* --- Built-in Live Multiplayer Tic-Tac-Toe --- */
+        function renderMultiplayerTTT() {
+            const arena = document.getElementById('builtin-mp-arena');
+            const win = checkTttWinner(mpGameState.tttBoard);
+            arena.innerHTML = `
+                <div class="text-sm font-extrabold text-white">Live Multiplayer Tic-Tac-Toe • Turn: <span class="text-indigo-300">${win ? 'Winner: ' + win : mpGameState.tttTurn}</span></div>
+                <div class="grid grid-cols-3 gap-2">
+                    ${mpGameState.tttBoard.map((cell, idx) => `
+                        <button onclick="playTttMove(${idx})" class="w-20 h-20 rounded-2xl bg-white/10 hover:bg-white/20 border border-white/15 text-2xl font-black ${cell === 'X' ? 'text-indigo-300' : 'text-rose-400'}">${cell}</button>
+                    `).join('')}
+                </div>
+                <button onclick="resetMpGame('ttt')" class="px-4 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-bold text-white">Reset Board</button>
+            `;
+        }
+
+        function playTttMove(idx) {
+            if (mpGameState.tttBoard[idx] || checkTttWinner(mpGameState.tttBoard)) return;
+            mpGameState.tttBoard[idx] = mpGameState.tttTurn;
+            mpGameState.tttTurn = mpGameState.tttTurn === 'X' ? 'O' : 'X';
+            renderMultiplayerTTT();
+            publishPacket({ type: 'game_sync', game: 'ttt', state: mpGameState });
+        }
+
+        function checkTttWinner(b) {
+            const lines = [[0,1,2],[3,4,5],[6,7,8],[0,3,6],[1,4,7],[2,5,8],[0,4,8],[2,4,6]];
+            for (const [a, c, d] of lines) if (b[a] && b[a] === b[c] && b[a] === b[d]) return b[a];
+            return b.includes('') ? null : 'Draw';
+        }
+
+        /* --- Built-in Live Multiplayer Connect 4 --- */
+        function renderMultiplayerC4() {
+            const arena = document.getElementById('builtin-mp-arena');
+            arena.innerHTML = `
+                <div class="text-sm font-extrabold text-white">Live Multiplayer Connect 4 • Turn: ${mpGameState.c4Turn === 'R' ? '🔴 Red' : '🟡 Yellow'}</div>
+                <div class="grid grid-cols-7 gap-1.5 p-3 rounded-2xl bg-indigo-950/70 border border-indigo-400/30">
+                    ${mpGameState.c4Board.map((cell, idx) => `
+                        <button onclick="playC4Move(${idx % 7})" class="w-9 h-9 sm:w-10 sm:h-10 rounded-full border border-white/15 ${cell === 'R' ? 'bg-rose-500' : cell === 'Y' ? 'bg-amber-400' : 'bg-black/60'}"></button>
+                    `).join('')}
+                </div>
+                <button onclick="resetMpGame('c4')" class="px-4 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-bold text-white">Reset Board</button>
+            `;
+        }
+
+        function playC4Move(col) {
+            for (let r = 5; r >= 0; r--) {
+                const idx = r * 7 + col;
+                if (!mpGameState.c4Board[idx]) {
+                    mpGameState.c4Board[idx] = mpGameState.c4Turn;
+                    mpGameState.c4Turn = mpGameState.c4Turn === 'R' ? 'Y' : 'R';
+                    renderMultiplayerC4();
+                    publishPacket({ type: 'game_sync', game: 'c4', state: mpGameState });
+                    return;
+                }
+            }
+        }
+
+        function resetMpGame(kind) {
+            if (kind === 'ttt') { mpGameState.tttBoard = Array(9).fill(''); mpGameState.tttTurn = 'X'; renderMultiplayerTTT(); }
+            if (kind === 'c4') { mpGameState.c4Board = Array(42).fill(''); mpGameState.c4Turn = 'R'; renderMultiplayerC4(); }
+            publishPacket({ type: 'game_sync', game: kind, state: mpGameState });
+        }
+
+        /* --- Built-in 8-Ball Pool Mini-Table --- */
+        function renderBuiltInPool() {
+            const arena = document.getElementById('builtin-mp-arena');
+            arena.innerHTML = `
+                <div class="text-xs font-bold text-emerald-300">🎱 Click anywhere on the pool table to aim & shoot the cue ball!</div>
+                <canvas id="pool-canvas" width="520" height="270" class="rounded-2xl border-4 border-amber-800 bg-emerald-800 max-w-full cursor-crosshair shadow-xl"></canvas>
+            `;
+            const canvas = document.getElementById('pool-canvas');
+            const ctx = canvas.getContext('2d');
+            const balls = [
+                { x: 130, y: 135, vx: 0, vy: 0, color: '#ffffff' },
+                { x: 350, y: 135, vx: 0, vy: 0, color: '#facc15' },
+                { x: 370, y: 123, vx: 0, vy: 0, color: '#ef4444' },
+                { x: 370, y: 147, vx: 0, vy: 0, color: '#3b82f6' },
+                { x: 390, y: 135, vx: 0, vy: 0, color: '#111827' }
+            ];
+            canvas.onclick = (e) => {
+                const rect = canvas.getBoundingClientRect();
+                const mx = (e.clientX - rect.left) * (canvas.width / rect.width);
+                const my = (e.clientY - rect.top) * (canvas.height / rect.height);
+                const dx = mx - balls[0].x, dy = my - balls[0].y;
+                const dist = Math.hypot(dx, dy) || 1;
+                balls[0].vx = (dx / dist) * 9;
+                balls[0].vy = (dy / dist) * 9;
+            };
+            function step() {
+                if (!document.getElementById('pool-canvas')) return;
+                ctx.clearRect(0, 0, canvas.width, canvas.height);
+                // Pockets
+                [[12,12],[260,10],[508,12],[12,258],[260,260],[508,258]].forEach(([px,py]) => {
+                    ctx.fillStyle = '#09090b'; ctx.beginPath(); ctx.arc(px, py, 14, 0, Math.PI*2); ctx.fill();
+                });
+                balls.forEach((b, i) => {
+                    b.x += b.vx; b.y += b.vy; b.vx *= 0.985; b.vy *= 0.985;
+                    if (b.x < 18 || b.x > canvas.width - 18) b.vx *= -1;
+                    if (b.y < 18 || b.y > canvas.height - 18) b.vy *= -1;
+                    for (let j = i + 1; j < balls.length; j++) {
+                        const o = balls[j], dx = o.x - b.x, dy = o.y - b.y, d = Math.hypot(dx, dy);
+                        if (d > 0 && d < 20) {
+                            const nx = dx / d, ny = dy / d, p = (b.vx - o.vx) * nx + (b.vy - o.vy) * ny;
+                            b.vx -= p * nx; b.vy -= p * ny; o.vx += p * nx; o.vy += p * ny;
+                        }
+                    }
+                    ctx.fillStyle = b.color; ctx.beginPath(); ctx.arc(b.x, b.y, 10, 0, Math.PI*2); ctx.fill();
+                });
+                requestAnimationFrame(step);
+            }
+            step();
+        }
+
         function openModal(id) {
             if (id === 'group-modal') {
                 const checklist = document.getElementById('group-friend-checklist');
@@ -3672,6 +4008,8 @@
                 updateIdentityUI();
                 refreshProfilePreview();
                 updateNotificationPermissionUI();
+            } else if (id === 'games-modal') {
+                renderGamesLobby('all');
             }
             document.getElementById(id).classList.remove('hidden');
         }
