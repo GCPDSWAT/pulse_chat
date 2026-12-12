@@ -1852,8 +1852,7 @@
         const MQTT_BROKERS = [
             { url: 'wss://broker.emqx.io:8084/mqtt', label: 'Global Cloud 1' },
             { url: 'wss://broker.hivemq.com:8884/mqtt', label: 'Global Cloud 2' },
-            { url: 'wss://mqtt.eclipseprojects.io:443/mqtt', label: 'Global Cloud 3' },
-            { url: 'wss://test.mosquitto.org:8081/mqtt', label: 'Global Cloud 4' }
+            { url: 'wss://mqtt.eclipseprojects.io:443/mqtt', label: 'Global Cloud 3' }
         ];
         const TOPIC_GLOBAL = 'pulsechat/v1/global/mesh';
         const TOPIC_SIGNAL_PREFIX = 'pulsechat/v1/signal/';
@@ -1901,8 +1900,9 @@
                     reconnectPeriod: 0
                 });
 
+                const thisClient = mqttClient;
                 brokerWatchdog = setTimeout(() => {
-                    if (!mqttClient || !mqttClient.connected) {
+                    if (mqttClient === thisClient && (!thisClient || !thisClient.connected)) {
                         brokerIndex++;
                         connectMqttBroker();
                     }
@@ -1931,12 +1931,14 @@
                 });
 
                 mqttClient.on('error', () => {
+                    if (mqttClient !== thisClient) return;
                     clearTimeout(brokerWatchdog);
                     brokerIndex++;
                     setTimeout(connectMqttBroker, 1500);
                 });
 
                 mqttClient.on('close', () => {
+                    if (mqttClient !== thisClient) return;
                     const badge = document.getElementById('relay-badge');
                     if (badge && (!mqttClient || !mqttClient.connected)) {
                         badge.textContent = '● Reconnecting Internet...';
@@ -2126,6 +2128,8 @@
                     });
                 }
             } else if (pkt.type === 'game_sync' && pkt.state) {
+                const netChan = pkt.netChannelId || 'global';
+                if (netChan.startsWith('dm:') && !netChan.includes(state.me.tag)) return;
                 mpGameState = pkt.state;
                 if (currentLaunchedGame && currentLaunchedGame.builtin === 'ttt') renderMultiplayerTTT();
                 if (currentLaunchedGame && currentLaunchedGame.builtin === 'c4') renderMultiplayerC4();
@@ -3240,6 +3244,10 @@
 
             const directPeer = state.activeRoomId.startsWith('dm:') ? getPeerTagFromDmRoom(state.activeRoomId) : null;
             publishPacket({ type: 'chat_msg', netChannelId, message: msg }, directPeer);
+            if (directPeer) {
+                // Also relay on global mesh topic (filtered strictly by netChannelId) so long-distance DMs never drop if personal topic is still subscribing
+                publishPacket({ type: 'chat_msg', netChannelId, message: msg }, null);
+            }
 
             if (customPayload.text === undefined) input.value = '';
             clearReplyTarget();
@@ -3714,7 +3722,7 @@
                 badge: '⚔️ Action / Multiplayer',
                 desc: 'Modern warfare action combat.',
                 // PASTE YOUR WW3 URL BELOW:
-                url: 'gcpdswat.github.io/WW3/'
+                url: 'PASTE_YOUR_WW3_URL_HERE'
             },
             {
                 id: 'boat-sim',
@@ -3724,7 +3732,7 @@
                 badge: '🚤 Simulator',
                 desc: 'Drive, steer, and explore open waters.',
                 // PASTE YOUR BOAT SIMULATOR URL BELOW:
-                url: 'https://gcpdswat.github.io/maritime-game/'
+                url: 'PASTE_YOUR_BOAT_SIMULATOR_URL_HERE'
             },
             {
                 id: 'ngon',
@@ -3743,7 +3751,7 @@
                 multiplayer: true,
                 badge: '⛏️ Sandbox Multiplayer',
                 desc: 'Build blocks with friends in your browser.',
-                url: 'https://qiniu.keepwork.com/cqdjh/Rhjxxrcraft_1.8.8.html?e=4950684581&token=LYZsjH0681n9sWZqCM4E2KmU6DsJOE7CAM4O3eJq:BElOF9DjwDviPRa_xccyZ4Mio74='
+                url: 'https://classic.minecraft.net/'
             },
             {
                 id: 'pool',
@@ -3892,7 +3900,7 @@
             mpGameState.tttBoard[idx] = mpGameState.tttTurn;
             mpGameState.tttTurn = mpGameState.tttTurn === 'X' ? 'O' : 'X';
             renderMultiplayerTTT();
-            publishPacket({ type: 'game_sync', game: 'ttt', state: mpGameState });
+            publishPacket({ type: 'game_sync', netChannelId: getNetworkChannelId(state.activeRoomId), game: 'ttt', state: mpGameState });
         }
 
         function checkTttWinner(b) {
@@ -3922,7 +3930,7 @@
                     mpGameState.c4Board[idx] = mpGameState.c4Turn;
                     mpGameState.c4Turn = mpGameState.c4Turn === 'R' ? 'Y' : 'R';
                     renderMultiplayerC4();
-                    publishPacket({ type: 'game_sync', game: 'c4', state: mpGameState });
+                    publishPacket({ type: 'game_sync', netChannelId: getNetworkChannelId(state.activeRoomId), game: 'c4', state: mpGameState });
                     return;
                 }
             }
@@ -3931,7 +3939,7 @@
         function resetMpGame(kind) {
             if (kind === 'ttt') { mpGameState.tttBoard = Array(9).fill(''); mpGameState.tttTurn = 'X'; renderMultiplayerTTT(); }
             if (kind === 'c4') { mpGameState.c4Board = Array(42).fill(''); mpGameState.c4Turn = 'R'; renderMultiplayerC4(); }
-            publishPacket({ type: 'game_sync', game: kind, state: mpGameState });
+            publishPacket({ type: 'game_sync', netChannelId: getNetworkChannelId(state.activeRoomId), game: kind, state: mpGameState });
         }
 
         /* --- Built-in 8-Ball Pool Mini-Table --- */
