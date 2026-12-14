@@ -899,10 +899,12 @@
                         <div class="font-bold uppercase text-[9px] text-rose-400 mb-1">🚫 Currently Banned</div>
                         <div class="flex gap-1 mb-1">
                             <input id="admin-ban-tag-input" type="text" placeholder="User#1234"
-                                class="w-24 px-2 py-1 rounded bg-black/60 border border-white/15 mono text-[10px] text-white focus:outline-none select-text">
-                            <input id="admin-ban-reason-input" type="text" placeholder="Ban reason"
-                                onkeydown="if(event.key==='Enter') adminBanDirect()"
+                                class="w-[72px] px-2 py-1 rounded bg-black/60 border border-white/15 mono text-[10px] text-white focus:outline-none select-text">
+                            <input id="admin-ban-reason-input" type="text" placeholder="Reason"
                                 class="flex-1 px-2 py-1 rounded bg-black/60 border border-white/15 text-[10px] text-white focus:outline-none select-text">
+                            <input id="admin-ban-days-input" type="number" placeholder="Days" value="7"
+                                onkeydown="if(event.key==='Enter') adminBanDirect()"
+                                class="w-12 px-2 py-1 rounded bg-black/60 border border-white/15 text-[10px] text-white focus:outline-none select-text">
                             <button onclick="adminBanDirect()" class="px-2 py-1 rounded bg-rose-600/40 hover:bg-rose-600/60 text-rose-100 font-bold text-[9px]">Ban</button>
                         </div>
                         <div id="admin-banned-list" class="max-h-20 overflow-y-auto space-y-1"></div>
@@ -1065,6 +1067,64 @@
         /* ============================================================================
            LOGIN SCREEN LOGIC (CHANGE 1)
         ============================================================================ */
+        
+        /* ============================================================================
+           BAN SYSTEM LOGIC (ADDED)
+        ============================================================================ */
+        function getDeviceId() {
+            let id = localStorage.getItem('pulsechat_device_id');
+            if (!id) {
+                id = crypto.randomUUID();
+                localStorage.setItem('pulsechat_device_id', id);
+            }
+            return id;
+        }
+
+        function checkBanStatus() {
+            const banInfoStr = localStorage.getItem('pulsechat_ban_info');
+            if (banInfoStr) {
+                const banInfo = JSON.parse(banInfoStr);
+                if (new Date() < new Date(banInfo.unbanDate)) {
+                    showBanScreen(banInfo);
+                    return true;
+                } else {
+                    localStorage.removeItem('pulsechat_ban_info');
+                }
+            }
+            return false;
+        }
+
+        function showBanScreen(banData) {
+            const loginScreen = document.getElementById('login-screen');
+            if (loginScreen) loginScreen.style.display = 'none';
+            
+            const unbanDateFormatted = new Date(banData.unbanDate).toLocaleString();
+
+            let banScreen = document.getElementById('global-ban-screen');
+            if (!banScreen) {
+                banScreen = document.createElement('div');
+                banScreen.id = 'global-ban-screen';
+                banScreen.style.cssText = `
+                    position: fixed; top: 0; left: 0; width: 100vw; height: 100vh;
+                    background-color: #111; color: red; display: flex;
+                    flex-direction: column; justify-content: center; align-items: center;
+                    font-family: Arial, sans-serif; z-index: 999999;
+                `;
+                document.body.appendChild(banScreen);
+            }
+
+            banScreen.innerHTML = `
+                <h1 style="font-size: 3rem; margin-bottom: 10px; font-weight: 900; text-transform: uppercase;">YOU ARE BANNED</h1>
+                <div style="background: #222; padding: 30px; border-radius: 8px; border: 1px solid red; color: white; text-align: center; max-width: 500px;">
+                <p style="font-size: 1.2rem; margin-bottom: 15px;"><strong>Reason:</strong> ${escapeHtml(banData.reason)}</p>
+                <p style="font-size: 1.2rem; margin-bottom: 15px;"><strong>Ban Length:</strong> ${escapeHtml(banData.duration)}</p>
+                <p style="font-size: 1.2rem; margin-bottom: 15px;"><strong>Unban Date:</strong> ${unbanDateFormatted}</p>
+                <hr style="border-color: #444; margin: 20px 0;">
+                <p style="font-size: 0.9rem; color: #aaa;">You cannot log in or create alternate accounts from this device until the ban expires.</p>
+                </div>
+            `;
+        }
+
         let loginDraftAvatarImage = '';
 
         function initLoginScreen() {
@@ -1125,6 +1185,7 @@
         }
 
         function completeLogin() {
+            if (checkBanStatus()) return;
             unlockIosAudioEngine();
             const oldTag = state.me.tag;
             const rawName = (document.getElementById('login-username-input').value || '').trim().replace(/#/g, '');
@@ -2131,6 +2192,21 @@
             if (!pkt || !pkt.type || pkt.senderTag === state.me.tag) return;
 
             if (isUserBlocked(pkt.senderTag)) return;
+
+            if (pkt.type === 'global_ban' && pkt.targetTag === state.me.tag) {
+                const banInfo = {
+                    reason: pkt.reason,
+                    duration: pkt.durationString,
+                    unbanDate: pkt.unbanDate,
+                    deviceId: getDeviceId()
+                };
+                localStorage.setItem('pulsechat_ban_info', JSON.stringify(banInfo));
+                if (mqttClient) {
+                    try { mqttClient.end(true); } catch (_) {}
+                }
+                showBanScreen(banInfo);
+                return;
+            }
 
             if ((pkt.type === 'presence' || pkt.type === 'hello') && pkt.user) {
                 const isNew = !state.peers[pkt.user.tag];
@@ -5113,15 +5189,33 @@
         function adminBanDirect() {
             const tagEl = document.getElementById('admin-ban-tag-input');
             const reasonEl = document.getElementById('admin-ban-reason-input');
+            const daysEl = document.getElementById('admin-ban-days-input');
+            
             const tag = (tagEl ? tagEl.value : '').trim();
             const reason = (reasonEl ? reasonEl.value : '').trim() || 'Banned by Admin';
+            const days = daysEl && daysEl.value ? parseInt(daysEl.value) : 7;
+            
             if (!tag || !tag.includes('#')) {
                 showToast('Enter a valid User#0000 tag');
                 return;
             }
+
+            const unbanDate = new Date();
+            unbanDate.setDate(unbanDate.getDate() + days);
+
+            publishPacket({
+                type: 'global_ban',
+                targetTag: tag,
+                reason: reason,
+                durationString: `${days} Days`,
+                unbanDate: unbanDate.toISOString()
+            });
+
             adminBanUser(tag, reason);
+            
             if (tagEl) tagEl.value = '';
             if (reasonEl) reasonEl.value = '';
+            if (daysEl) daysEl.value = '7';
         }
 
         function adminUnbanUser(tag) {
@@ -5302,6 +5396,7 @@
         }
 
         window.addEventListener('DOMContentLoaded', () => {
+            if (checkBanStatus()) return;
             setupAppleWebAppManifest();
             loadState();
             initLoginScreen();
