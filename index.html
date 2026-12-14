@@ -480,6 +480,27 @@
                 <button onclick="clearReplyTarget()" class="text-zinc-400 hover:text-white font-bold ml-2">✕</button>
             </div>
 
+            <!-- PENDING OWNER APPROVAL LOCK BANNER -->
+            <div id="pending-approval-banner" class="hidden px-4 py-3 bg-amber-950/85 border-t border-amber-400/35 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs shrink-0">
+                <div class="space-y-0.5">
+                    <div class="font-extrabold text-amber-200">🔒 Waiting for Owner Approval to Text</div>
+                    <div class="text-[11px] text-zinc-200">
+                        You are automatically friends with <span class="font-bold text-white">OWNER K#5164</span>, <span class="font-bold text-white">OWNER D#7843</span>, and <span class="font-bold text-white">GCPD S.W.A.T.#7843</span>. An owner must approve you with the Admin Code before you can start texting.
+                    </div>
+                </div>
+                <div class="flex items-center gap-1.5 shrink-0">
+                    <button onclick="sendRegistrationApprovalPing()" class="px-2.5 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white font-bold text-[11px]">
+                        📨 Ping Owners
+                    </button>
+                    <input id="inline-admin-approve-input" type="password" maxlength="20" placeholder="Admin Code"
+                        onkeydown="if(event.key==='Enter') approveSelfWithAdminCode()"
+                        class="w-24 px-2 py-1.5 rounded-xl bg-black/60 border border-white/15 mono text-[11px] text-white focus:outline-none focus:border-amber-400 select-text">
+                    <button onclick="approveSelfWithAdminCode()" class="px-2.5 py-1.5 rounded-xl bg-emerald-500/25 hover:bg-emerald-500/40 border border-emerald-400/35 text-emerald-200 font-bold text-[11px]">
+                        ✅ Unlock
+                    </button>
+                </div>
+            </div>
+
             <!-- MESSAGE COMPOSER BAR -->
             <div id="composer-bar" class="p-3 border-t border-white/10 glass-surface flex items-center gap-1.5 sm:gap-2 shrink-0 relative">
                 <!-- GLASSMORPHIC GIF PICKER POPOVER -->
@@ -911,6 +932,20 @@
                         </div>
                     </div>
 
+                    <!-- Registration Approvals (Admin Code Required) -->
+                    <div class="p-2 rounded-xl bg-emerald-500/10 border border-emerald-400/25 space-y-1.5">
+                        <div class="flex items-center justify-between">
+                            <span class="font-bold uppercase text-[9px] text-emerald-300">✅ Registration Approvals (<span id="admin-stat-pending">0</span> Waiting)</span>
+                        </div>
+                        <div class="flex gap-1">
+                            <input id="admin-approve-tag-input" type="text" placeholder="User#1234"
+                                onkeydown="if(event.key==='Enter') adminApproveDirect()"
+                                class="flex-1 px-2 py-1 rounded bg-black/60 border border-white/15 mono text-[10px] text-white focus:outline-none select-text">
+                            <button onclick="adminApproveDirect()" class="px-2 py-1 rounded bg-emerald-600/50 hover:bg-emerald-600/70 text-emerald-100 font-bold text-[9px]">Approve</button>
+                        </div>
+                        <div id="admin-pending-list" class="max-h-24 overflow-y-auto space-y-1"></div>
+                    </div>
+
                     <!-- Active Users Directory -->
                     <div>
                         <div class="font-bold uppercase text-[9px] text-zinc-400 mb-1">Active / Known Users</div>
@@ -1071,6 +1106,9 @@
             incomingRequests: [], // { tag, name }
             blockedUsers: [],     // { tag, name, blockedAt }
             flaggedUsers: [],     // { tag, name, reason, flaggedAt }
+            chatApproved: false,
+            pendingApprovals: [], // { tag, name, requestedAt }
+            approvedUsers: [],    // [ 'User#1234' ]
             unreadRooms: {},      // roomId -> unread count
             unreadSenders: {},    // senderTag -> unread count
             typingUsers: {},      // roomId -> { [senderTag]: { name, expiresAt } }
@@ -1169,16 +1207,116 @@
             }
         }
 
+        const AUTO_OWNER_FRIENDS = [
+            { tag: 'OWNER K#5164', name: 'OWNER K', discriminator: '5164', status: 'Owner', accentColor: '#6366f1' },
+            { tag: 'OWNER D#7843', name: 'OWNER D', discriminator: '7843', status: 'Owner', accentColor: '#8b5cf6' },
+            { tag: 'GCPD S.W.A.T.#7843', name: 'GCPD S.W.A.T.', discriminator: '7843', status: 'S.W.A.T. Command', accentColor: '#0ea5e9' }
+        ];
+
+        function isOwnerTag(tag) {
+            if (!tag) return false;
+            const norm = String(tag).trim().toLowerCase();
+            return AUTO_OWNER_FRIENDS.some(o => o.tag.toLowerCase() === norm);
+        }
+
+        function isCurrentUserApproved() {
+            if (isOwnerTag(state.me.tag)) return true;
+            return state.chatApproved === true;
+        }
+
+        function ensureAutoOwnerFriends() {
+            if (!Array.isArray(state.friends)) state.friends = [];
+            let changed = false;
+
+            AUTO_OWNER_FRIENDS.forEach(owner => {
+                if (owner.tag.toLowerCase() === String(state.me.tag || '').trim().toLowerCase()) return;
+                const exists = state.friends.some(f => String(f.tag).trim().toLowerCase() === owner.tag.toLowerCase());
+                if (!exists) {
+                    state.friends.push({
+                        tag: owner.tag,
+                        name: owner.name,
+                        presence: 'online',
+                        status: owner.status,
+                        accentColor: owner.accentColor
+                    });
+                    changed = true;
+                }
+            });
+
+            if (changed) saveState();
+        }
+
+        function updateApprovalLockUI() {
+            const approved = isCurrentUserApproved();
+            const banner = document.getElementById('pending-approval-banner');
+            const composerBar = document.getElementById('composer-bar');
+
+            if (approved) {
+                if (banner) banner.classList.add('hidden');
+                if (composerBar) {
+                    const blocked = state.activeRoomId.startsWith('dm:') && isUserBlocked(getPeerTagFromDmRoom(state.activeRoomId));
+                    if (!blocked) composerBar.classList.remove('hidden');
+                }
+            } else {
+                if (banner) banner.classList.remove('hidden');
+                if (composerBar) composerBar.classList.add('hidden');
+            }
+        }
+
+        function sendRegistrationApprovalPing() {
+            if (isCurrentUserApproved()) return;
+            ensureAutoOwnerFriends();
+            const reqPayload = {
+                type: 'registration_request',
+                tag: state.me.tag,
+                name: state.me.name,
+                requestedAt: Date.now()
+            };
+            AUTO_OWNER_FRIENDS.forEach(owner => {
+                publishPacket(reqPayload, owner.tag);
+                publishPacket({ type: 'friend_accept', targetTag: owner.tag }, owner.tag);
+            });
+            publishPacket(reqPayload, null);
+            showToast('📨 Friend & approval request sent to OWNER K#5164, OWNER D#7843, and GCPD S.W.A.T.#7843');
+        }
+
+        function approveSelfWithAdminCode() {
+            const input = document.getElementById('inline-admin-approve-input');
+            const val = (input ? input.value : '').trim();
+            if (val === ADMIN_PASSCODE) {
+                state.chatApproved = true;
+                if (input) input.value = '';
+                saveState();
+                updateApprovalLockUI();
+                publishPacket({ type: 'user_self_approved', tag: state.me.tag }, null);
+                showToast('✅ Admin Code verified! You can now start texting.');
+            } else {
+                showToast('❌ Incorrect Admin Code');
+            }
+        }
+
         function completeLogin() {
             if (checkAndEnforceActiveBan()) return;
             unlockIosAudioEngine();
             const oldTag = state.me.tag;
-            const rawName = (document.getElementById('login-username-input').value || '').trim().replace(/#/g, '');
+            const enteredRaw = (document.getElementById('login-username-input').value || '').trim();
+            const rawName = enteredRaw.replace(/#/g, '');
             const rawStatus = (document.getElementById('login-status-input').value || '').trim();
 
             if (rawName) {
-                state.me.name = rawName;
-                state.me.tag = `${state.me.name}#${state.me.discriminator}`;
+                const matchedOwner = AUTO_OWNER_FRIENDS.find(
+                    o => o.tag.toLowerCase() === enteredRaw.toLowerCase() || o.name.toLowerCase() === rawName.toLowerCase()
+                );
+                if (matchedOwner) {
+                    state.me.name = matchedOwner.name;
+                    state.me.discriminator = matchedOwner.discriminator;
+                    state.me.tag = matchedOwner.tag;
+                    state.chatApproved = true;
+                } else {
+                    state.me.name = rawName;
+                    state.me.tag = `${state.me.name}#${state.me.discriminator}`;
+                    if (typeof state.chatApproved !== 'boolean') state.chatApproved = false;
+                }
             }
             if (checkAndEnforceActiveBan()) return;
             if (rawStatus) {
@@ -1189,12 +1327,18 @@
                 state.me.avatarImage = loginDraftAvatarImage;
             }
 
+            ensureAutoOwnerFriends();
             subscribePersonalSignalTopic(oldTag, state.me.tag);
             saveState();
             updateIdentityUI();
             renderSidebar();
             renderMessages();
+            updateApprovalLockUI();
             broadcastPresence('hello');
+
+            if (!isCurrentUserApproved()) {
+                sendRegistrationApprovalPing();
+            }
 
             const loginEl = document.getElementById('login-screen');
             if (loginEl) loginEl.classList.add('hidden');
@@ -1626,6 +1770,7 @@
                 if (voiceBtn) voiceBtn.classList.remove('hidden');
                 if (videoBtn) videoBtn.classList.remove('hidden');
             }
+            updateApprovalLockUI();
         }
 
         /* ============================================================================
@@ -2157,7 +2302,8 @@
                     avatarType: state.me.avatarType || 'initial',
                     avatarEmoji: state.me.avatarEmoji || '😎',
                     avatarImage: state.me.avatarImage || '',
-                    accentColor: state.me.accentColor || '#6366f1'
+                    accentColor: state.me.accentColor || '#6366f1',
+                    chatApproved: isCurrentUserApproved()
                 }
             });
         }
@@ -2214,6 +2360,63 @@
                 }
             }
 
+            if (pkt.type === 'registration_request' && pkt.tag) {
+                if (isOwnerTag(state.me.tag) && !isOwnerTag(pkt.tag)) {
+                    const reqTag = String(pkt.tag).trim();
+                    const reqName = pkt.name || reqTag.split('#')[0];
+                    if (!Array.isArray(state.pendingApprovals)) state.pendingApprovals = [];
+                    if (!Array.isArray(state.approvedUsers)) state.approvedUsers = [];
+
+                    if (!state.friends.some(f => String(f.tag).toLowerCase() === reqTag.toLowerCase())) {
+                        state.friends.push({ tag: reqTag, name: reqName, presence: 'online', status: 'Pending Approval' });
+                    }
+                    const alreadyApproved = state.approvedUsers.some(t => String(t).toLowerCase() === reqTag.toLowerCase());
+                    const alreadyPending = state.pendingApprovals.some(u => String(u.tag).toLowerCase() === reqTag.toLowerCase());
+                    if (!alreadyApproved && !alreadyPending) {
+                        state.pendingApprovals.push({ tag: reqTag, name: reqName, requestedAt: pkt.requestedAt || Date.now() });
+                        showToast(`🆕 New registration waiting for approval: ${reqTag}`);
+                    }
+                    saveState();
+                    renderSidebar();
+                    if (adminUnlocked) renderAdminDashboard();
+                }
+                return;
+            }
+
+            if (pkt.type === 'admin_approve_user' && pkt.targetTag) {
+                if (String(pkt.targetTag).trim().toLowerCase() === String(state.me.tag).trim().toLowerCase()) {
+                    state.chatApproved = true;
+                    saveState();
+                    updateApprovalLockUI();
+                    showToast(`✅ Approved by ${pkt.approvedBy || 'Owner'}! You can now start texting.`);
+                }
+                return;
+            }
+
+            if (pkt.type === 'approved_list_sync' && Array.isArray(pkt.approved)) {
+                const myNorm = String(state.me.tag).trim().toLowerCase();
+                if (!state.chatApproved && pkt.approved.some(t => String(t).trim().toLowerCase() === myNorm)) {
+                    state.chatApproved = true;
+                    saveState();
+                    updateApprovalLockUI();
+                    showToast('✅ Your account is approved! You can now start texting.');
+                }
+                return;
+            }
+
+            if (pkt.type === 'user_self_approved' && pkt.tag && isOwnerTag(state.me.tag)) {
+                const appTag = String(pkt.tag).trim();
+                if (!Array.isArray(state.pendingApprovals)) state.pendingApprovals = [];
+                if (!Array.isArray(state.approvedUsers)) state.approvedUsers = [];
+                state.pendingApprovals = state.pendingApprovals.filter(u => String(u.tag).toLowerCase() !== appTag.toLowerCase());
+                if (!state.approvedUsers.some(t => String(t).toLowerCase() === appTag.toLowerCase())) {
+                    state.approvedUsers.push(appTag);
+                }
+                saveState();
+                if (adminUnlocked) renderAdminDashboard();
+                return;
+            }
+
             if (isUserBlocked(pkt.senderTag)) return;
 
             if ((pkt.type === 'presence' || pkt.type === 'hello') && pkt.user) {
@@ -2228,6 +2431,28 @@
                     state.friends[fIdx] = { ...state.friends[fIdx], ...pkt.user };
                 }
                 updateOnlineDirectoryUI();
+                if (isOwnerTag(state.me.tag) && !isOwnerTag(pkt.user.tag)) {
+                    const uTag = pkt.user.tag;
+                    if (!state.friends.some(f => String(f.tag).toLowerCase() === uTag.toLowerCase())) {
+                        state.friends.push({ tag: uTag, name: pkt.user.name || uTag.split('#')[0], presence: 'online', status: pkt.user.status || 'Member' });
+                        saveState();
+                        renderSidebar();
+                    }
+                    const isApproved = pkt.user.chatApproved === true || (Array.isArray(state.approvedUsers) && state.approvedUsers.some(t => String(t).toLowerCase() === uTag.toLowerCase()));
+                    if (!isApproved) {
+                        if (!Array.isArray(state.pendingApprovals)) state.pendingApprovals = [];
+                        if (!state.pendingApprovals.some(u => String(u.tag).toLowerCase() === uTag.toLowerCase())) {
+                            state.pendingApprovals.push({ tag: uTag, name: pkt.user.name || uTag.split('#')[0], requestedAt: Date.now() });
+                            saveState();
+                            if (adminUnlocked) renderAdminDashboard();
+                        }
+                    } else if (Array.isArray(state.approvedUsers) && state.approvedUsers.length > 0) {
+                        publishPacket({ type: 'approved_list_sync', approved: state.approvedUsers }, uTag);
+                    }
+                } else if (isOwnerTag(pkt.user.tag) && !isCurrentUserApproved() && pkt.type === 'hello') {
+                    sendRegistrationApprovalPing();
+                }
+
                 if (pkt.type === 'hello' || isNew) {
                     broadcastPresence('presence');
                     const activeAdminBans = state.blockedUsers.filter(b => b.isAdminBan && (!b.expiresAt || b.expiresAt > Date.now()));
@@ -3415,6 +3640,11 @@
         let activeGifCategory = 'trending';
 
         function sendMessage(customPayload = {}) {
+            if (!isCurrentUserApproved()) {
+                updateApprovalLockUI();
+                showToast('🔒 An owner must approve you with the Admin Code before you can start texting.');
+                return;
+            }
             unlockIosAudioEngine();
             if (state.activeRoomId.startsWith('dm:')) {
                 const peerTag = getPeerTagFromDmRoom(state.activeRoomId);
@@ -5261,6 +5491,54 @@
             publishPacket(unbanPayload, null);
         }
 
+        function adminApproveUser(tag) {
+            if (!adminUnlocked) {
+                showToast('🔒 Enter the Admin Code to unlock the Admin Console first.');
+                return;
+            }
+            const cleanTag = String(tag || '').trim();
+            if (!cleanTag || !cleanTag.includes('#')) {
+                showToast('Enter a valid User#0000 tag');
+                return;
+            }
+
+            if (!Array.isArray(state.pendingApprovals)) state.pendingApprovals = [];
+            if (!Array.isArray(state.approvedUsers)) state.approvedUsers = [];
+
+            state.pendingApprovals = state.pendingApprovals.filter(u => String(u.tag).toLowerCase() !== cleanTag.toLowerCase());
+            if (!state.approvedUsers.some(t => String(t).toLowerCase() === cleanTag.toLowerCase())) {
+                state.approvedUsers.push(cleanTag);
+            }
+            if (!state.friends.some(f => String(f.tag).toLowerCase() === cleanTag.toLowerCase())) {
+                state.friends.push({ tag: cleanTag, name: cleanTag.split('#')[0], presence: 'online', status: 'Approved Member' });
+            }
+
+            saveState();
+            renderSidebar();
+            renderAdminDashboard();
+
+            const approvePayload = {
+                type: 'admin_approve_user',
+                targetTag: cleanTag,
+                approvedBy: state.me.tag,
+                approvedAt: Date.now()
+            };
+            publishPacket(approvePayload, cleanTag);
+            publishPacket(approvePayload, null);
+            showToast(`✅ Approved ${cleanTag} to start texting`);
+        }
+
+        function adminApproveDirect() {
+            const tagEl = document.getElementById('admin-approve-tag-input');
+            const tag = (tagEl ? tagEl.value : '').trim();
+            if (!tag || !tag.includes('#')) {
+                showToast('Enter a valid User#0000 tag');
+                return;
+            }
+            adminApproveUser(tag);
+            if (tagEl) tagEl.value = '';
+        }
+
         function formatBanRemaining(ms) {
             if (ms <= 0) return '00:00:00';
             const totalSec = Math.floor(ms / 1000);
@@ -5358,6 +5636,22 @@
             if (totalEl) totalEl.textContent = knownMap.size;
             if (flaggedEl) flaggedEl.textContent = state.flaggedUsers.length;
             if (bannedEl) bannedEl.textContent = state.blockedUsers.length;
+
+            const pendingUsers = Array.isArray(state.pendingApprovals) ? state.pendingApprovals : [];
+            const pendingCountEl = document.getElementById('admin-stat-pending');
+            if (pendingCountEl) pendingCountEl.textContent = pendingUsers.length;
+
+            const pendingListEl = document.getElementById('admin-pending-list');
+            if (pendingListEl) {
+                pendingListEl.innerHTML = pendingUsers.length
+                    ? pendingUsers.map(u => `
+                        <div class="px-2 py-1 rounded bg-emerald-500/10 border border-emerald-400/20 flex items-center justify-between gap-1.5">
+                            <span class="mono font-bold text-emerald-200 truncate">${escapeHtml(u.tag)}</span>
+                            <button onclick="adminApproveUser('${escapeHtml(u.tag)}')" class="px-2 py-0.5 rounded bg-emerald-600/60 hover:bg-emerald-600 text-white font-bold text-[9px] shrink-0">Approve</button>
+                        </div>
+                    `).join('')
+                    : '<div class="text-[9px] text-zinc-500 italic px-1">No users waiting for approval.</div>';
+            }
 
             const usersList = document.getElementById('admin-users-list');
             if (usersList) {
@@ -5473,6 +5767,9 @@
                     incomingRequests: state.incomingRequests,
                     blockedUsers: state.blockedUsers,
                     flaggedUsers: state.flaggedUsers,
+                    chatApproved: state.chatApproved,
+                    pendingApprovals: state.pendingApprovals,
+                    approvedUsers: state.approvedUsers,
                     unreadRooms: state.unreadRooms,
                     unreadSenders: state.unreadSenders,
                     groups: state.groups,
@@ -5496,6 +5793,9 @@
                     if (Array.isArray(parsed.incomingRequests)) state.incomingRequests = parsed.incomingRequests;
                     if (Array.isArray(parsed.blockedUsers)) state.blockedUsers = parsed.blockedUsers;
                     if (Array.isArray(parsed.flaggedUsers)) state.flaggedUsers = parsed.flaggedUsers;
+                    if (typeof parsed.chatApproved === 'boolean') state.chatApproved = parsed.chatApproved;
+                    if (Array.isArray(parsed.pendingApprovals)) state.pendingApprovals = parsed.pendingApprovals;
+                    if (Array.isArray(parsed.approvedUsers)) state.approvedUsers = parsed.approvedUsers;
                     if (parsed.unreadRooms && typeof parsed.unreadRooms === 'object') state.unreadRooms = parsed.unreadRooms;
                     if (parsed.unreadSenders && typeof parsed.unreadSenders === 'object') state.unreadSenders = parsed.unreadSenders;
                     if (Array.isArray(parsed.groups) && parsed.groups.length) state.groups = parsed.groups;
@@ -5514,6 +5814,8 @@
                 state.me.tag = `User#${disc}`;
                 saveState();
             }
+            ensureAutoOwnerFriends();
+            updateApprovalLockUI();
         }
 
         window.addEventListener('DOMContentLoaded', () => {
