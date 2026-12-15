@@ -491,21 +491,23 @@
             </div>
 
             <!-- ACTIVE WEBRTC P2P CALL STAGE (COLLAPSIBLE WHEN IN CALL) -->
-            <div id="call-stage" class="hidden border-b border-white/10 bg-black/75 backdrop-blur-xl p-3 shrink-0">
-                <div class="flex items-center justify-between mb-2">
+            <!-- ACTIVE WEBRTC P2P CALL STAGE (SUPPORTS 3+ SIMULTANEOUS CAMERAS) -->
+            <div id="call-stage" class="hidden border-b border-white/10 bg-black/80 backdrop-blur-xl p-3 shrink-0 transition-all">
+                <div class="flex flex-wrap items-center justify-between gap-2 mb-2.5">
                     <div class="flex items-center gap-2 text-xs">
                         <span class="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-ping"></span>
                         <span id="call-status-label" class="font-extrabold text-emerald-300">Connected to Call</span>
                     </div>
-                    <div class="flex items-center gap-1.5">
+                    <div class="flex flex-wrap items-center gap-1.5">
                         <button onclick="toggleCallMute()" id="btn-call-mute" class="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-semibold">🎙️ Mute</button>
                         <button onclick="toggleCallCam()" id="btn-call-cam" class="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-semibold">📷 Cam Off</button>
                         <button onclick="flipCallCamera()" id="btn-call-flip" class="hidden px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-semibold" title="Switch Front/Back Camera">🔄 Flip</button>
                         <button onclick="toggleCallDeafen()" id="btn-call-deafen" class="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-semibold">🎧 Deafen</button>
+                        <button onclick="toggleCallExpand()" id="btn-call-expand" class="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-semibold" title="Expand Multi-Cam Grid">⛶ Expand</button>
                         <button onclick="endCall()" class="px-3 py-1 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-extrabold">End Call</button>
                     </div>
                 </div>
-                <div id="call-participants-grid" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5 max-h-52 overflow-y-auto"></div>
+                <div id="call-participants-grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 max-h-72 overflow-y-auto pr-0.5"></div>
             </div>
 
             <!-- MESSAGES FEED (Includes iPhone iMessage Typing Bubble at bottom) -->
@@ -2335,11 +2337,16 @@
             micMuted: false,
             camEnabled: false,
             deafened: false,
+            expanded: false,
             peerConnections: {},
             remoteStreams: {},
+            remoteCamStates: {},
+            remoteMicStates: {},
             pendingIceCandidates: {},
+            makingOffer: {},
             pendingInvite: null,
-            ringtoneTimer: null
+            ringtoneTimer: null,
+            heartbeatTimer: null
         };
 
         const ICE_SERVERS = {
@@ -2872,6 +2879,57 @@
             await startCall(withVideo);
         }
 
+        function broadcastCallAnnounce(signalType = 'call-join', directTargetTag = null) {
+            if (!callState.active || !callState.netChannelId) return;
+            const pkt = {
+                type: 'rtc_signal',
+                signalType,
+                netChannelId: callState.netChannelId,
+                withVideo: callState.camEnabled,
+                camEnabled: callState.camEnabled,
+                micMuted: callState.micMuted
+            };
+            if (directTargetTag) {
+                pkt.targetTag = directTargetTag;
+                publishPacket(pkt, directTargetTag);
+            } else {
+                publishPacket(pkt);
+            }
+        }
+
+        function startCallHeartbeat() {
+            stopCallHeartbeat();
+            callState.heartbeatTimer = setInterval(() => {
+                if (callState.active) {
+                    broadcastCallAnnounce('call-heartbeat');
+                }
+            }, 4000);
+        }
+
+        function stopCallHeartbeat() {
+            if (callState.heartbeatTimer) {
+                clearInterval(callState.heartbeatTimer);
+                callState.heartbeatTimer = null;
+            }
+        }
+
+        function shouldInitiateOffer(remoteTag) {
+            return String(state.me.tag) < String(remoteTag);
+        }
+
+        async function ensureMeshPeer(remoteTag, forceOffer = false) {
+            if (!remoteTag || remoteTag === state.me.tag || isUserBlocked(remoteTag) || !callState.active) return;
+            const existing = callState.peerConnections[remoteTag];
+            if (existing && ['connected', 'connecting', 'new'].includes(existing.connectionState)) {
+                return;
+            }
+            if (forceOffer || shouldInitiateOffer(remoteTag)) {
+                await createAndSendOffer(remoteTag);
+            } else {
+                broadcastCallAnnounce('call-join', remoteTag);
+            }
+        }
+
         async function startCall(withVideo) {
             unlockIosAudioEngine();
             if (state.activeRoomId.startsWith('dm:')) {
@@ -2906,7 +2964,8 @@
 
             document.getElementById('call-stage').classList.remove('hidden');
             updateCallControlsUI();
-            renderCallGrid();
+            renderCallGrid(true);
+            startCallHeartbeat();
 
             const targets = getRoomCallTargets(callState.roomId);
             if (targets.length > 0) {
@@ -2916,19 +2975,14 @@
                         signalType: 'call-invite',
                         targetTag,
                         netChannelId,
-                        withVideo: callState.camEnabled
+                        withVideo: callState.camEnabled,
+                        camEnabled: callState.camEnabled,
+                        micMuted: callState.micMuted
                     }, targetTag);
                 });
-            } else {
-                publishPacket({
-                    type: 'rtc_signal',
-                    signalType: 'call-invite',
-                    netChannelId,
-                    withVideo: callState.camEnabled
-                });
             }
-
-            postSystemCallNotice(hasVideoTrack ? '📹 Started a FaceTime Video Call' : '📞 Started a Voice Call');
+            broadcastCallAnnounce('call-join');
+            postSystemCallNotice(hasVideoTrack ? '📹 Started a Group FaceTime Video Call' : '📞 Started a Group Voice Call');
         }
 
         function getRoomCallTargets(roomId) {
@@ -2954,6 +3008,10 @@
             const pc = new RTCPeerConnection(ICE_SERVERS);
             callState.peerConnections[remoteTag] = pc;
 
+            if (!callState.remoteStreams[remoteTag]) {
+                callState.remoteStreams[remoteTag] = new MediaStream();
+            }
+
             if (callState.localStream) {
                 callState.localStream.getTracks().forEach(track => {
                     pc.addTrack(track, callState.localStream);
@@ -2961,11 +3019,36 @@
             }
 
             pc.ontrack = (event) => {
-                const [remoteStream] = event.streams;
-                if (remoteStream) {
+                let remoteStream = callState.remoteStreams[remoteTag];
+                if (!remoteStream) {
+                    remoteStream = new MediaStream();
                     callState.remoteStreams[remoteTag] = remoteStream;
-                    renderCallGrid();
                 }
+                const tracks = (event.streams && event.streams[0])
+                    ? event.streams[0].getTracks()
+                    : (event.track ? [event.track] : []);
+
+                tracks.forEach(track => {
+                    if (!remoteStream.getTracks().some(t => t.id === track.id)) {
+                        remoteStream.addTrack(track);
+                    }
+                    if (track.kind === 'video') {
+                        callState.remoteCamStates[remoteTag] = !track.muted;
+                        track.onunmute = () => {
+                            callState.remoteCamStates[remoteTag] = true;
+                            renderCallGrid(false);
+                        };
+                        track.onmute = () => {
+                            callState.remoteCamStates[remoteTag] = false;
+                            renderCallGrid(false);
+                        };
+                        track.onended = () => {
+                            callState.remoteCamStates[remoteTag] = false;
+                            renderCallGrid(false);
+                        };
+                    }
+                });
+                renderCallGrid(false);
             };
 
             pc.onicecandidate = (event) => {
@@ -2990,8 +3073,10 @@
                 if (['disconnected', 'failed', 'closed'].includes(pc.connectionState)) {
                     delete callState.peerConnections[remoteTag];
                     delete callState.remoteStreams[remoteTag];
+                    delete callState.remoteCamStates[remoteTag];
+                    delete callState.remoteMicStates[remoteTag];
                     delete callState.pendingIceCandidates[remoteTag];
-                    renderCallGrid();
+                    renderCallGrid(true);
                 }
             };
 
@@ -3009,33 +3094,47 @@
         }
 
         async function createAndSendOffer(remoteTag) {
-            const pc = createPeerConnection(remoteTag);
-            const offer = await pc.createOffer();
-            await pc.setLocalDescription(offer);
-            publishPacket({
-                type: 'rtc_signal',
-                signalType: 'offer',
-                targetTag: remoteTag,
-                netChannelId: callState.netChannelId,
-                withVideo: callState.camEnabled,
-                sdp: pc.localDescription
-            }, remoteTag);
+            if (callState.makingOffer[remoteTag]) return;
+            callState.makingOffer[remoteTag] = true;
+            try {
+                const pc = callState.peerConnections[remoteTag] || createPeerConnection(remoteTag);
+                if (pc.signalingState !== 'stable') return;
+                const offer = await pc.createOffer();
+                await pc.setLocalDescription(offer);
+                publishPacket({
+                    type: 'rtc_signal',
+                    signalType: 'offer',
+                    targetTag: remoteTag,
+                    netChannelId: callState.netChannelId,
+                    withVideo: callState.camEnabled,
+                    camEnabled: callState.camEnabled,
+                    micMuted: callState.micMuted,
+                    sdp: pc.localDescription
+                }, remoteTag);
+            } catch (_) {
+            } finally {
+                callState.makingOffer[remoteTag] = false;
+            }
         }
 
         async function handleRtcSignal(pkt) {
-            if (isUserBlocked(pkt.senderTag)) return;
+            if (!pkt || pkt.senderTag === state.me.tag || isUserBlocked(pkt.senderTag)) return;
             if (pkt.targetTag && pkt.targetTag !== state.me.tag) return;
 
-            if (pkt.signalType === 'call-invite') {
-                const netChan = pkt.netChannelId || 'global';
+            const netChan = pkt.netChannelId || 'global';
+
+            if (pkt.signalType === 'call-invite' || pkt.signalType === 'call-join' || pkt.signalType === 'call-heartbeat') {
                 if (netChan.startsWith('dm:') && !netChan.includes(state.me.tag)) return;
 
                 if (callState.active && callState.netChannelId === netChan) {
-                    await createAndSendOffer(pkt.senderTag);
+                    if (typeof pkt.camEnabled === 'boolean') callState.remoteCamStates[pkt.senderTag] = pkt.camEnabled;
+                    if (typeof pkt.micMuted === 'boolean') callState.remoteMicStates[pkt.senderTag] = pkt.micMuted;
+                    await ensureMeshPeer(pkt.senderTag);
+                    renderCallGrid(false);
                     return;
                 }
 
-                if (!callState.active && isNetChannelRelevant(netChan)) {
+                if (!callState.active && pkt.signalType === 'call-invite' && isNetChannelRelevant(netChan)) {
                     callState.pendingInvite = {
                         fromTag: pkt.senderTag,
                         fromName: pkt.senderName,
@@ -3047,6 +3146,12 @@
             } else if (pkt.signalType === 'call-accept' && pkt.targetTag === state.me.tag) {
                 if (callState.active) {
                     await createAndSendOffer(pkt.senderTag);
+                }
+            } else if (pkt.signalType === 'cam-state') {
+                if (callState.active && callState.netChannelId === netChan) {
+                    if (typeof pkt.camEnabled === 'boolean') callState.remoteCamStates[pkt.senderTag] = pkt.camEnabled;
+                    if (typeof pkt.micMuted === 'boolean') callState.remoteMicStates[pkt.senderTag] = pkt.micMuted;
+                    renderCallGrid(false);
                 }
             } else if (pkt.signalType === 'offer' && pkt.targetTag === state.me.tag) {
                 if (!callState.active) {
@@ -3060,8 +3165,24 @@
                     showIncomingCallBanner(pkt.senderName, !!pkt.withVideo, pkt.senderTag);
                     return;
                 }
-                const pc = createPeerConnection(pkt.senderTag);
-                await pc.setRemoteDescription(new RTCSessionDescription(pkt.sdp));
+
+                if (typeof pkt.camEnabled === 'boolean') callState.remoteCamStates[pkt.senderTag] = pkt.camEnabled;
+                if (typeof pkt.micMuted === 'boolean') callState.remoteMicStates[pkt.senderTag] = pkt.micMuted;
+
+                const pc = callState.peerConnections[pkt.senderTag] || createPeerConnection(pkt.senderTag);
+                const polite = !shouldInitiateOffer(pkt.senderTag);
+                const offerCollision = callState.makingOffer[pkt.senderTag] || pc.signalingState !== 'stable';
+                if (offerCollision && !polite) return;
+
+                if (offerCollision && polite) {
+                    await Promise.all([
+                        pc.setLocalDescription({ type: 'rollback' }),
+                        pc.setRemoteDescription(new RTCSessionDescription(pkt.sdp))
+                    ]);
+                } else {
+                    await pc.setRemoteDescription(new RTCSessionDescription(pkt.sdp));
+                }
+
                 await flushPendingIceCandidates(pkt.senderTag, pc);
                 const answer = await pc.createAnswer();
                 await pc.setLocalDescription(answer);
@@ -3070,13 +3191,19 @@
                     signalType: 'answer',
                     targetTag: pkt.senderTag,
                     netChannelId: callState.netChannelId,
+                    camEnabled: callState.camEnabled,
+                    micMuted: callState.micMuted,
                     sdp: pc.localDescription
                 }, pkt.senderTag);
+                renderCallGrid(false);
             } else if (pkt.signalType === 'answer' && pkt.targetTag === state.me.tag) {
                 const pc = callState.peerConnections[pkt.senderTag];
-                if (pc && pkt.sdp) {
+                if (typeof pkt.camEnabled === 'boolean') callState.remoteCamStates[pkt.senderTag] = pkt.camEnabled;
+                if (typeof pkt.micMuted === 'boolean') callState.remoteMicStates[pkt.senderTag] = pkt.micMuted;
+                if (pc && pkt.sdp && pc.signalingState === 'have-local-offer') {
                     await pc.setRemoteDescription(new RTCSessionDescription(pkt.sdp));
                     await flushPendingIceCandidates(pkt.senderTag, pc);
+                    renderCallGrid(false);
                 }
             } else if (pkt.signalType === 'ice' && pkt.targetTag === state.me.tag) {
                 const pc = callState.peerConnections[pkt.senderTag];
@@ -3096,8 +3223,10 @@
                     delete callState.peerConnections[pkt.senderTag];
                 }
                 delete callState.remoteStreams[pkt.senderTag];
+                delete callState.remoteCamStates[pkt.senderTag];
+                delete callState.remoteMicStates[pkt.senderTag];
                 delete callState.pendingIceCandidates[pkt.senderTag];
-                renderCallGrid();
+                renderCallGrid(true);
             }
         }
 
@@ -3197,7 +3326,8 @@
 
             document.getElementById('call-stage').classList.remove('hidden');
             updateCallControlsUI();
-            renderCallGrid();
+            renderCallGrid(true);
+            startCallHeartbeat();
 
             if (pending.sdp) {
                 const pc = createPeerConnection(pending.fromTag);
@@ -3210,6 +3340,8 @@
                     signalType: 'answer',
                     targetTag: pending.fromTag,
                     netChannelId: callState.netChannelId,
+                    camEnabled: callState.camEnabled,
+                    micMuted: callState.micMuted,
                     sdp: pc.localDescription
                 }, pending.fromTag);
             } else {
@@ -3217,9 +3349,14 @@
                     type: 'rtc_signal',
                     signalType: 'call-accept',
                     targetTag: pending.fromTag,
-                    netChannelId: callState.netChannelId
+                    netChannelId: callState.netChannelId,
+                    camEnabled: callState.camEnabled,
+                    micMuted: callState.micMuted
                 }, pending.fromTag);
             }
+
+            // Broadcast join to all other active peers in the call so 3+ cameras connect into a full mesh
+            broadcastCallAnnounce('call-join');
         }
 
         function declineIncomingCall() {
@@ -3234,7 +3371,9 @@
             callState.localStream.getAudioTracks().forEach(t => {
                 t.enabled = !callState.micMuted;
             });
+            broadcastCallAnnounce('cam-state');
             updateCallControlsUI();
+            renderCallGrid(false);
         }
 
         async function toggleCallCam(forceOn) {
@@ -3282,8 +3421,9 @@
                 callState.camEnabled = false;
             }
 
+            broadcastCallAnnounce('cam-state');
             updateCallControlsUI();
-            renderCallGrid();
+            renderCallGrid(false);
         }
 
         async function flipCallCamera() {
@@ -3306,7 +3446,7 @@
                     const sender = pc.getSenders().find(s => s.track && s.track.kind === 'video');
                     if (sender) await sender.replaceTrack(newTrack);
                 }
-                renderCallGrid();
+                renderCallGrid(false);
             } catch (_) {
                 showToast('🔄 Could not switch camera on this device.');
             }
@@ -3322,8 +3462,15 @@
             updateCallControlsUI();
         }
 
+        function toggleCallExpand() {
+            callState.expanded = !callState.expanded;
+            updateCallControlsUI();
+            renderCallGrid(false);
+        }
+
         function endCall() {
             stopRingtone();
+            stopCallHeartbeat();
             if (callState.active) {
                 publishPacket({
                     type: 'rtc_signal',
@@ -3340,11 +3487,15 @@
             });
             callState.peerConnections = {};
             callState.remoteStreams = {};
+            callState.remoteCamStates = {};
+            callState.remoteMicStates = {};
             callState.pendingIceCandidates = {};
+            callState.makingOffer = {};
             callState.active = false;
             callState.camEnabled = false;
             callState.micMuted = false;
             callState.deafened = false;
+            callState.expanded = false;
 
             document.getElementById('call-stage').classList.add('hidden');
             document.getElementById('call-participants-grid').innerHTML = '';
@@ -3355,6 +3506,7 @@
             const camBtn = document.getElementById('btn-call-cam');
             const flipBtn = document.getElementById('btn-call-flip');
             const deafBtn = document.getElementById('btn-call-deafen');
+            const expBtn = document.getElementById('btn-call-expand');
             const label = document.getElementById('call-status-label');
 
             if (muteBtn) {
@@ -3376,83 +3528,147 @@
             if (deafBtn) {
                 deafBtn.textContent = callState.deafened ? '🔕 Undeafen' : '🎧 Deafen';
             }
+            if (expBtn) {
+                expBtn.textContent = callState.expanded ? '🗗 Compact' : '⛶ Expand';
+            }
             if (label) {
-                const count = 1 + Object.keys(callState.remoteStreams).length;
-                label.textContent = `FaceTime Live • ${callState.camEnabled ? 'Video Camera On' : 'Voice Only'} (${count} connected)`;
+                const remoteTags = new Set([
+                    ...Object.keys(callState.peerConnections),
+                    ...Object.keys(callState.remoteStreams)
+                ]);
+                const count = 1 + remoteTags.size;
+                label.textContent = `FaceTime Live • ${count} in call (${callState.camEnabled ? 'Camera On' : 'Voice Only'})`;
             }
         }
 
-        function renderCallGrid() {
+        function renderCallGrid(forceRebuild = false) {
             const grid = document.getElementById('call-participants-grid');
             if (!grid) return;
-            grid.innerHTML = '';
 
-            const localTile = createParticipantTile({
-                tag: state.me.tag,
-                name: `${state.me.name} (You)`,
-                stream: callState.localStream,
-                isLocal: true,
-                hasVideo: callState.camEnabled && callState.localStream && callState.localStream.getVideoTracks().some(t => t.enabled)
+            const remoteTags = Array.from(new Set([
+                ...Object.keys(callState.peerConnections),
+                ...Object.keys(callState.remoteStreams)
+            ]));
+            const totalCount = 1 + remoteTags.length;
+
+            const colsClass = totalCount <= 2
+                ? 'grid-cols-1 sm:grid-cols-2'
+                : totalCount <= 4
+                    ? 'grid-cols-2'
+                    : 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-4';
+            const heightClass = callState.expanded
+                ? 'max-h-[62vh]'
+                : (totalCount >= 3 ? 'max-h-96' : 'max-h-64');
+            grid.className = `grid ${colsClass} gap-2.5 ${heightClass} overflow-y-auto pr-0.5`;
+
+            const participants = [
+                {
+                    tag: state.me.tag,
+                    name: `${state.me.name} (You)`,
+                    stream: callState.localStream,
+                    isLocal: true,
+                    micMuted: callState.micMuted,
+                    hasVideo: !!(callState.camEnabled && callState.localStream && callState.localStream.getVideoTracks().some(t => t.enabled))
+                },
+                ...remoteTags.map(remoteTag => {
+                    const peerInfo = getUserProfileData(remoteTag);
+                    const stream = callState.remoteStreams[remoteTag] || null;
+                    const liveVideoTracks = stream ? stream.getVideoTracks().filter(t => t.readyState === 'live') : [];
+                    const explicitCam = callState.remoteCamStates[remoteTag];
+                    const hasVideo = liveVideoTracks.length > 0 && (explicitCam !== false) && liveVideoTracks.some(t => !t.muted || explicitCam === true);
+                    return {
+                        tag: remoteTag,
+                        name: peerInfo.name,
+                        stream,
+                        isLocal: false,
+                        micMuted: !!callState.remoteMicStates[remoteTag],
+                        hasVideo
+                    };
+                })
+            ];
+
+            const activeIds = new Set(participants.map(p => `call-tile-${p.tag}`));
+            Array.from(grid.children).forEach(el => {
+                if (!activeIds.has(el.id)) el.remove();
             });
-            grid.appendChild(localTile);
 
-            for (const [remoteTag, stream] of Object.entries(callState.remoteStreams)) {
-                const peerInfo = getUserProfileData(remoteTag);
-                const hasVideo = stream && stream.getVideoTracks().some(t => t.enabled && t.readyState === 'live');
-                const tile = createParticipantTile({
-                    tag: remoteTag,
-                    name: peerInfo.name,
-                    stream,
-                    isLocal: false,
-                    hasVideo
-                });
-                grid.appendChild(tile);
-            }
+            participants.forEach(p => {
+                const tileId = `call-tile-${p.tag}`;
+                let card = forceRebuild ? null : document.getElementById(tileId);
+                if (!card) {
+                    if (document.getElementById(tileId)) document.getElementById(tileId).remove();
+                    card = createParticipantTile(p);
+                    card.id = tileId;
+                    grid.appendChild(card);
+                } else {
+                    updateParticipantTile(card, p);
+                }
+            });
+
             updateCallControlsUI();
         }
 
-        function createParticipantTile({ tag, name, stream, isLocal, hasVideo }) {
-            const card = document.createElement('div');
-            card.className = 'relative rounded-2xl overflow-hidden bg-zinc-900/90 border border-white/15 aspect-video flex items-center justify-center shadow-lg';
+        function updateParticipantTile(card, { stream, isLocal, hasVideo, micMuted }) {
+            const videoEl = card.querySelector('video');
+            const avatarEl = card.querySelector('[data-avatar-fallback]');
+            const statusIcon = card.querySelector('[data-status-icon]');
 
-            if (stream) {
-                const videoEl = document.createElement('video');
-                videoEl.autoplay = true;
-                videoEl.playsInline = true;
-                videoEl.setAttribute('playsinline', '');
-                videoEl.muted = isLocal ? true : callState.deafened;
-                if (isLocal) {
-                    videoEl.dataset.isLocal = 'true';
-                    const mirrorClass = callState.facingMode === 'user' ? 'mirror-video' : '';
-                    videoEl.className = `w-full h-full object-cover ${mirrorClass} ${hasVideo ? '' : 'hidden'}`;
-                } else {
-                    videoEl.className = `w-full h-full object-cover ${hasVideo ? '' : 'hidden'}`;
+            if (videoEl) {
+                if (stream && videoEl.srcObject !== stream) {
+                    videoEl.srcObject = stream;
                 }
+                videoEl.muted = isLocal ? true : callState.deafened;
+                const mirrorClass = (isLocal && callState.facingMode === 'user') ? 'mirror-video' : '';
+                videoEl.className = `w-full h-full object-cover ${mirrorClass} ${hasVideo ? '' : 'hidden'}`;
+                if (hasVideo && videoEl.paused) {
+                    videoEl.play().catch(() => {});
+                }
+            }
+            if (avatarEl) {
+                avatarEl.classList.toggle('hidden', hasVideo);
+            }
+            if (statusIcon) {
+                statusIcon.textContent = `${micMuted ? '🔇 ' : ''}${hasVideo ? '📹' : '🎙️'}`;
+            }
+        }
+
+        function createParticipantTile({ tag, name, stream, isLocal, hasVideo, micMuted }) {
+            const card = document.createElement('div');
+            card.className = 'relative rounded-2xl overflow-hidden bg-zinc-900/95 border border-white/15 aspect-video flex items-center justify-center shadow-lg';
+
+            const videoEl = document.createElement('video');
+            videoEl.autoplay = true;
+            videoEl.playsInline = true;
+            videoEl.setAttribute('playsinline', '');
+            videoEl.muted = isLocal ? true : callState.deafened;
+            if (isLocal) videoEl.dataset.isLocal = 'true';
+            const mirrorClass = (isLocal && callState.facingMode === 'user') ? 'mirror-video' : '';
+            videoEl.className = `w-full h-full object-cover ${mirrorClass} ${hasVideo ? '' : 'hidden'}`;
+            if (stream) {
                 videoEl.srcObject = stream;
                 videoEl.onloadedmetadata = () => {
                     videoEl.play().catch(() => {});
                 };
-                card.appendChild(videoEl);
             }
+            card.appendChild(videoEl);
 
-            if (!hasVideo) {
-                const profile = getUserProfileData(tag, name);
-                const avatar = document.createElement('div');
-                avatar.className = 'flex flex-col items-center justify-center gap-1';
-                avatar.innerHTML = `
-                    <div class="w-11 h-11 rounded-full flex items-center justify-center font-black text-base text-white shadow overflow-hidden" style="background:${profile.accentColor || '#6366f1'};">
-                        ${renderAvatarInnerHtml(profile)}
-                    </div>
-                    <span class="text-[10px] text-zinc-400">Camera Off</span>
-                `;
-                card.appendChild(avatar);
-            }
+            const profile = getUserProfileData(tag, name);
+            const avatar = document.createElement('div');
+            avatar.dataset.avatarFallback = 'true';
+            avatar.className = `flex flex-col items-center justify-center gap-1 ${hasVideo ? 'hidden' : ''}`;
+            avatar.innerHTML = `
+                <div class="w-12 h-12 rounded-full flex items-center justify-center font-black text-base text-white shadow-lg overflow-hidden ring-2 ring-white/15" style="background:${profile.accentColor || '#6366f1'};">
+                    ${renderAvatarInnerHtml(profile)}
+                </div>
+                <span class="text-[10px] text-zinc-400 font-semibold">Camera Off</span>
+            `;
+            card.appendChild(avatar);
 
             const badge = document.createElement('div');
-            badge.className = 'absolute bottom-1.5 left-2 right-2 flex items-center justify-between px-2 py-0.5 rounded-lg bg-black/65 backdrop-blur text-[10px] font-bold text-white';
+            badge.className = 'absolute bottom-1.5 left-2 right-2 flex items-center justify-between px-2.5 py-1 rounded-lg bg-black/70 backdrop-blur text-[11px] font-bold text-white border border-white/10';
             badge.innerHTML = `
                 <span class="truncate">${escapeHtml(name)}</span>
-                <span>${hasVideo ? '📹' : '🎙️'}</span>
+                <span data-status-icon>${micMuted ? '🔇 ' : ''}${hasVideo ? '📹' : '🎙️'}</span>
             `;
             card.appendChild(badge);
             return card;
@@ -4689,18 +4905,40 @@
             showToast(`Sent game invite to chat!`);
         }
 
-        /* --- Built-in Live Multiplayer Tic-Tac-Toe --- */
+        /* --- Realistic Arcade Sound Foley Engine --- */
+        function playArcadeSfx(freq = 440, duration = 0.06, type = 'sine', vol = 0.035) {
+            try {
+                const AudioCtx = window.AudioContext || window.webkitAudioContext;
+                if (!AudioCtx) return;
+                if (!sharedAudioCtx) sharedAudioCtx = new AudioCtx();
+                if (sharedAudioCtx.state === 'suspended') sharedAudioCtx.resume().catch(() => {});
+                const osc = sharedAudioCtx.createOscillator();
+                const gain = sharedAudioCtx.createGain();
+                osc.type = type;
+                osc.frequency.setValueAtTime(freq, sharedAudioCtx.currentTime);
+                gain.gain.setValueAtTime(vol, sharedAudioCtx.currentTime);
+                gain.gain.exponentialRampToValueAtTime(0.0001, sharedAudioCtx.currentTime + duration);
+                osc.connect(gain);
+                gain.connect(sharedAudioCtx.destination);
+                osc.start();
+                osc.stop(sharedAudioCtx.currentTime + duration + 0.01);
+            } catch (_) {}
+        }
+
+        /* --- Realistic Live Multiplayer Tic-Tac-Toe --- */
         function renderMultiplayerTTT() {
             const arena = document.getElementById('builtin-mp-arena');
             const win = checkTttWinner(mpGameState.tttBoard);
             arena.innerHTML = `
-                <div class="text-sm font-extrabold text-white">Live Multiplayer Tic-Tac-Toe • Turn: <span class="text-indigo-300">${win ? 'Winner: ' + win : mpGameState.tttTurn}</span></div>
-                <div class="grid grid-cols-3 gap-2">
+                <div class="px-4 py-1.5 rounded-full bg-white/5 border border-white/10 text-xs font-extrabold text-white shadow">
+                    Live Multiplayer Tic-Tac-Toe • <span class="text-indigo-300">${win ? (win === 'Draw' ? '🤝 Draw Match' : '🏆 Winner: ' + win) : 'Turn: ' + mpGameState.tttTurn}</span>
+                </div>
+                <div class="grid grid-cols-3 gap-2.5 p-3.5 rounded-3xl bg-gradient-to-b from-zinc-800/90 to-zinc-950 border border-white/15 shadow-[0_20px_50px_rgba(0,0,0,0.75)]">
                     ${mpGameState.tttBoard.map((cell, idx) => `
-                        <button onclick="playTttMove(${idx})" class="w-20 h-20 rounded-2xl bg-white/10 hover:bg-white/20 border border-white/15 text-2xl font-black ${cell === 'X' ? 'text-indigo-300' : 'text-rose-400'}">${cell}</button>
+                        <button onclick="playTttMove(${idx})" class="w-20 h-20 sm:w-24 sm:h-24 rounded-2xl bg-gradient-to-br from-white/10 to-white/[0.02] hover:from-white/15 hover:to-white/10 border border-white/15 shadow-inner flex items-center justify-center text-3xl sm:text-4xl font-black transition transform active:scale-95 ${cell === 'X' ? 'text-sky-300 drop-shadow-[0_0_12px_rgba(56,189,248,0.75)]' : 'text-rose-400 drop-shadow-[0_0_12px_rgba(251,113,133,0.75)]'}">${cell}</button>
                     `).join('')}
                 </div>
-                <button onclick="resetMpGame('ttt')" class="px-4 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-bold text-white">Reset Board</button>
+                <button onclick="resetMpGame('ttt')" class="px-4 py-2 rounded-xl bg-white/10 hover:bg-white/20 border border-white/10 text-xs font-bold text-white shadow">Reset Board</button>
             `;
         }
 
@@ -4708,6 +4946,7 @@
             if (mpGameState.tttBoard[idx] || checkTttWinner(mpGameState.tttBoard)) return;
             mpGameState.tttBoard[idx] = mpGameState.tttTurn;
             mpGameState.tttTurn = mpGameState.tttTurn === 'X' ? 'O' : 'X';
+            playArcadeSfx(mpGameState.tttTurn === 'O' ? 520 : 660, 0.08, 'triangle', 0.04);
             renderMultiplayerTTT();
             publishPacket({ type: 'game_sync', netChannelId: getNetworkChannelId(state.activeRoomId), game: 'ttt', state: mpGameState });
         }
@@ -4718,26 +4957,55 @@
             return b.includes('') ? null : 'Draw';
         }
 
-        /* --- Built-in Live Multiplayer Connect 4 --- */
+        /* --- Realistic Live Multiplayer Connect 4 --- */
+        function checkC4Winner(b) {
+            const at = (r, c) => (r >= 0 && r < 6 && c >= 0 && c < 7) ? b[r * 7 + c] : '';
+            for (let r = 0; r < 6; r++) {
+                for (let c = 0; c < 7; c++) {
+                    const p = at(r, c);
+                    if (!p) continue;
+                    for (const [dr, dc] of [[0,1],[1,0],[1,1],[1,-1]]) {
+                        if (p === at(r+dr, c+dc) && p === at(r+dr*2, c+dc*2) && p === at(r+dr*3, c+dc*3)) return p;
+                    }
+                }
+            }
+            return b.includes('') ? null : 'Draw';
+        }
+
         function renderMultiplayerC4() {
             const arena = document.getElementById('builtin-mp-arena');
+            const win = checkC4Winner(mpGameState.c4Board);
+            const statusText = win
+                ? (win === 'Draw' ? '🤝 Board Full — Draw!' : (win === 'R' ? '🏆 🔴 Red Wins!' : '🏆 🟡 Yellow Wins!'))
+                : `Turn: ${mpGameState.c4Turn === 'R' ? '🔴 Red' : '🟡 Yellow'}`;
             arena.innerHTML = `
-                <div class="text-sm font-extrabold text-white">Live Multiplayer Connect 4 • Turn: ${mpGameState.c4Turn === 'R' ? '🔴 Red' : '🟡 Yellow'}</div>
-                <div class="grid grid-cols-7 gap-1.5 p-3 rounded-2xl bg-indigo-950/70 border border-indigo-400/30">
-                    ${mpGameState.c4Board.map((cell, idx) => `
-                        <button onclick="playC4Move(${idx % 7})" class="w-9 h-9 sm:w-10 sm:h-10 rounded-full border border-white/15 ${cell === 'R' ? 'bg-rose-500' : cell === 'Y' ? 'bg-amber-400' : 'bg-black/60'}"></button>
-                    `).join('')}
+                <div class="px-4 py-1.5 rounded-full bg-white/5 border border-white/10 text-xs font-extrabold text-white shadow">
+                    Live Multiplayer Connect 4 • <span class="text-amber-300">${statusText}</span>
                 </div>
-                <button onclick="resetMpGame('c4')" class="px-4 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-bold text-white">Reset Board</button>
+                <div class="p-3.5 rounded-3xl bg-gradient-to-b from-blue-600 via-blue-700 to-blue-900 border-2 border-blue-400/50 shadow-[0_22px_50px_rgba(0,0,0,0.8),inset_0_2px_6px_rgba(255,255,255,0.35)]">
+                    <div class="grid grid-cols-7 gap-2">
+                        ${mpGameState.c4Board.map((cell, idx) => {
+                            const discClass = cell === 'R'
+                                ? 'bg-[radial-gradient(circle_at_32%_30%,#fca5a5,#ef4444_45%,#991b1b_95%)] ring-2 ring-rose-300/60 shadow-[inset_0_-3px_6px_rgba(0,0,0,0.45),0_2px_5px_rgba(0,0,0,0.6)]'
+                                : cell === 'Y'
+                                    ? 'bg-[radial-gradient(circle_at_32%_30%,#fef08a,#facc15_45%,#a16207_95%)] ring-2 ring-amber-200/70 shadow-[inset_0_-3px_6px_rgba(0,0,0,0.45),0_2px_5px_rgba(0,0,0,0.6)]'
+                                    : 'bg-[radial-gradient(circle_at_50%_55%,#090d16,#02040a_85%)] shadow-[inset_0_4px_8px_rgba(0,0,0,0.95)] hover:ring-2 hover:ring-white/30';
+                            return `<button onclick="playC4Move(${idx % 7})" class="w-9 h-9 sm:w-11 sm:h-11 rounded-full transition transform active:scale-95 ${discClass}"></button>`;
+                        }).join('')}
+                    </div>
+                </div>
+                <button onclick="resetMpGame('c4')" class="px-4 py-2 rounded-xl bg-white/10 hover:bg-white/20 border border-white/10 text-xs font-bold text-white shadow">Reset Board</button>
             `;
         }
 
         function playC4Move(col) {
+            if (checkC4Winner(mpGameState.c4Board)) return;
             for (let r = 5; r >= 0; r--) {
                 const idx = r * 7 + col;
                 if (!mpGameState.c4Board[idx]) {
                     mpGameState.c4Board[idx] = mpGameState.c4Turn;
                     mpGameState.c4Turn = mpGameState.c4Turn === 'R' ? 'Y' : 'R';
+                    playArcadeSfx(320 + (5 - r) * 55, 0.09, 'triangle', 0.045);
                     renderMultiplayerC4();
                     publishPacket({ type: 'game_sync', netChannelId: getNetworkChannelId(state.activeRoomId), game: 'c4', state: mpGameState });
                     return;
@@ -4751,33 +5019,47 @@
             publishPacket({ type: 'game_sync', netChannelId: getNetworkChannelId(state.activeRoomId), game: kind, state: mpGameState });
         }
 
-        /* --- Upgraded Deluxe 8-Ball Pool Table --- */
+        /* --- Photorealistic Deluxe 8-Ball Pool Table --- */
         function renderBuiltInPool() {
             const arena = document.getElementById('builtin-mp-arena');
             arena.innerHTML = `
-                <div class="w-full max-w-[640px] flex items-center justify-between gap-2 text-xs px-1">
-                    <div class="flex items-center gap-3">
-                        <span id="pool-turn-badge" class="px-2.5 py-1 rounded-lg bg-emerald-500/20 border border-emerald-400/35 text-emerald-200 font-extrabold">🎱 Player 1's Turn</span>
-                        <span id="pool-score-label" class="font-bold text-zinc-300">P1: 0 • P2: 0</span>
+                <div class="w-full max-w-[660px] flex items-center justify-between gap-2 text-xs px-1">
+                    <div class="flex items-center gap-2.5">
+                        <span id="pool-turn-badge" class="px-3 py-1 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 font-extrabold shadow">🎱 Player 1's Turn</span>
+                        <span id="pool-score-label" class="px-2.5 py-1 rounded-full bg-white/5 border border-white/10 font-bold text-zinc-200">P1: 0 • P2: 0</span>
                     </div>
                     <div class="flex items-center gap-2">
-                        <span id="pool-status-msg" class="text-[11px] text-amber-300 font-semibold hidden sm:inline">Aim with mouse &amp; click to shoot!</span>
-                        <button onclick="renderBuiltInPool()" class="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-white font-bold">🔄 Re-Rack</button>
+                        <span id="pool-status-msg" class="text-[11px] text-amber-300 font-semibold hidden sm:inline">Aim &amp; pull distance controls power!</span>
+                        <button onclick="renderBuiltInPool()" class="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 border border-white/10 text-white font-bold">🔄 Re-Rack</button>
                     </div>
                 </div>
-                <canvas id="pool-canvas" width="640" height="340" class="rounded-2xl max-w-full cursor-crosshair shadow-2xl border border-amber-500/40"></canvas>
+                <canvas id="pool-canvas" width="660" height="350" class="rounded-2xl max-w-full cursor-crosshair shadow-[0_24px_60px_rgba(0,0,0,0.85)] border border-amber-500/45"></canvas>
             `;
             const canvas = document.getElementById('pool-canvas');
             const ctx = canvas.getContext('2d');
-            const RAIL = 26;
-            const BALL_R = 10.5;
-            const POCKET_R = 16;
+            const RAIL = 28;
+            const BALL_R = 10.8;
+            const POCKET_R = 16.5;
 
-            let mouseX = 320, mouseY = 170;
+            // Procedural woven Simonis cloth texture
+            const feltTex = document.createElement('canvas');
+            feltTex.width = 16;
+            feltTex.height = 16;
+            const fctx = feltTex.getContext('2d');
+            fctx.fillStyle = 'rgba(255,255,255,0.03)';
+            for (let y = 0; y < 16; y += 2) {
+                for (let x = (y % 4 === 0 ? 0 : 1); x < 16; x += 2) {
+                    fctx.fillRect(x, y, 1, 1);
+                }
+            }
+            const feltPattern = ctx.createPattern(feltTex, 'repeat');
+
+            let mouseX = 330, mouseY = 175;
             let currentPlayer = 1;
             let scores = { 1: 0, 2: 0 };
             let wasMoving = false;
             let pocketedThisTurn = false;
+            let sparks = [];
 
             const pockets = [
                 { x: RAIL + 2, y: RAIL + 2 },
@@ -4790,7 +5072,7 @@
 
             function buildRack() {
                 const list = [
-                    { num: 0, x: 165, y: canvas.height / 2, vx: 0, vy: 0, color: '#f8fafc', stripe: false, pocketed: false }
+                    { num: 0, x: 170, y: canvas.height / 2, vx: 0, vy: 0, color: '#f8fafc', stripe: false, pocketed: false }
                 ];
                 const rackSpecs = [
                     { num: 1, color: '#eab308', stripe: false },
@@ -4809,7 +5091,7 @@
                     { num: 7, color: '#991b1b', stripe: false },
                     { num: 15, color: '#991b1b', stripe: true }
                 ];
-                const startX = 435;
+                const startX = 450;
                 const startY = canvas.height / 2;
                 const dx = BALL_R * 1.82;
                 const dy = BALL_R * 1.06;
@@ -4836,7 +5118,15 @@
             let balls = buildRack();
 
             function anyBallMoving() {
-                return balls.some(b => !b.pocketed && (Math.abs(b.vx) > 0.05 || Math.abs(b.vy) > 0.05));
+                return balls.some(b => !b.pocketed && (Math.abs(b.vx) > 0.045 || Math.abs(b.vy) > 0.045));
+            }
+
+            function spawnImpactSparks(x, y, color = '#fef08a', count = 6) {
+                for (let i = 0; i < count; i++) {
+                    const ang = Math.random() * Math.PI * 2;
+                    const spd = 1 + Math.random() * 2.5;
+                    sparks.push({ x, y, vx: Math.cos(ang) * spd, vy: Math.sin(ang) * spd, life: 1, color });
+                }
             }
 
             function updatePoolHud(msg) {
@@ -4846,8 +5136,8 @@
                 if (turnEl) {
                     turnEl.textContent = `🎱 Player ${currentPlayer}'s Turn`;
                     turnEl.className = currentPlayer === 1
-                        ? 'px-2.5 py-1 rounded-lg bg-emerald-500/20 border border-emerald-400/35 text-emerald-200 font-extrabold'
-                        : 'px-2.5 py-1 rounded-lg bg-indigo-500/25 border border-indigo-400/35 text-indigo-200 font-extrabold';
+                        ? 'px-3 py-1 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 font-extrabold shadow'
+                        : 'px-3 py-1 rounded-full bg-indigo-500/25 border border-indigo-400/40 text-indigo-200 font-extrabold shadow';
                 }
                 if (scoreEl) scoreEl.textContent = `P1: ${scores[1]} • P2: ${scores[2]}`;
                 if (msgEl && msg) msgEl.textContent = msg;
@@ -4868,76 +5158,112 @@
                 const dx = mx - cue.x;
                 const dy = my - cue.y;
                 const dist = Math.hypot(dx, dy) || 1;
-                const power = Math.min(14.5, Math.max(4.5, dist / 16));
+                const power = Math.min(15.5, Math.max(4.5, dist / 15));
                 cue.vx = (dx / dist) * power;
                 cue.vy = (dy / dist) * power;
                 wasMoving = true;
                 pocketedThisTurn = false;
+                playArcadeSfx(210 + power * 14, 0.05, 'triangle', 0.05);
+                spawnImpactSparks(cue.x, cue.y, '#bae6fd', 5);
                 updatePoolHud('Shot taken...');
             };
 
             function drawTable() {
-                // Mahogany outer wooden frame
+                // Rosewood & mahogany outer cabinet
                 const woodGrad = ctx.createLinearGradient(0, 0, canvas.width, canvas.height);
-                woodGrad.addColorStop(0, '#5c2d16');
-                woodGrad.addColorStop(0.5, '#7c3f1d');
-                woodGrad.addColorStop(1, '#451a08');
+                woodGrad.addColorStop(0, '#4a1d0b');
+                woodGrad.addColorStop(0.35, '#7c3416');
+                woodGrad.addColorStop(0.7, '#5c230c');
+                woodGrad.addColorStop(1, '#361205');
                 ctx.fillStyle = woodGrad;
                 ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-                // Brass corner & side trim plates
-                ctx.fillStyle = '#d97706';
-                [[0,0],[canvas.width-28,0],[0,canvas.height-28],[canvas.width-28,canvas.height-28]].forEach(([bx,by]) => {
-                    ctx.fillRect(bx, by, 28, 28);
-                });
-                ctx.fillRect(canvas.width / 2 - 18, 0, 36, 10);
-                ctx.fillRect(canvas.width / 2 - 18, canvas.height - 10, 36, 10);
+                // Wood grain streaks
+                ctx.strokeStyle = 'rgba(0, 0, 0, 0.16)';
+                ctx.lineWidth = 1;
+                for (let y = 3; y < canvas.height; y += 5) {
+                    ctx.beginPath();
+                    ctx.moveTo(0, y);
+                    ctx.lineTo(canvas.width, y + Math.sin(y * 0.1) * 2);
+                    ctx.stroke();
+                }
 
-                // Diamond rail sights
-                ctx.fillStyle = '#fde68a';
+                // Brushed brass corner & side castings
+                const brassGrad = ctx.createLinearGradient(0, 0, 32, 32);
+                brassGrad.addColorStop(0, '#fde68a');
+                brassGrad.addColorStop(0.5, '#d97706');
+                brassGrad.addColorStop(1, '#92400e');
+                ctx.fillStyle = brassGrad;
+                [[0,0],[canvas.width-30,0],[0,canvas.height-30],[canvas.width-30,canvas.height-30]].forEach(([bx,by]) => {
+                    ctx.fillRect(bx, by, 30, 30);
+                });
+                ctx.fillRect(canvas.width / 2 - 20, 0, 40, 11);
+                ctx.fillRect(canvas.width / 2 - 20, canvas.height - 11, 40, 11);
+
+                // Mother-of-pearl diamond rail sights
                 [0.25, 0.375, 0.625, 0.75].forEach(frac => {
                     const sx = canvas.width * frac;
-                    ctx.beginPath(); ctx.arc(sx, RAIL / 2, 2.5, 0, Math.PI * 2); ctx.fill();
-                    ctx.beginPath(); ctx.arc(sx, canvas.height - RAIL / 2, 2.5, 0, Math.PI * 2); ctx.fill();
+                    [RAIL / 2, canvas.height - RAIL / 2].forEach(sy => {
+                        ctx.fillStyle = '#fef3c7';
+                        ctx.beginPath();
+                        ctx.moveTo(sx, sy - 3.5);
+                        ctx.lineTo(sx + 3.5, sy);
+                        ctx.lineTo(sx, sy + 3.5);
+                        ctx.lineTo(sx - 3.5, sy);
+                        ctx.closePath();
+                        ctx.fill();
+                    });
                 });
 
-                // Rich tournament emerald felt with radial spotlight
+                // Tournament emerald wool felt with overhead chandelier spotlight
                 const feltGrad = ctx.createRadialGradient(
-                    canvas.width / 2, canvas.height / 2, 30,
-                    canvas.width / 2, canvas.height / 2, canvas.width * 0.6
+                    canvas.width / 2, canvas.height / 2, 25,
+                    canvas.width / 2, canvas.height / 2, canvas.width * 0.62
                 );
-                feltGrad.addColorStop(0, '#15803d');
-                feltGrad.addColorStop(0.65, '#166534');
+                feltGrad.addColorStop(0, '#16a34a');
+                feltGrad.addColorStop(0.55, '#15803d');
                 feltGrad.addColorStop(1, '#052e16');
                 ctx.fillStyle = feltGrad;
                 ctx.fillRect(RAIL, RAIL, canvas.width - RAIL * 2, canvas.height - RAIL * 2);
 
-                // Cushion inner shadow border
-                ctx.strokeStyle = 'rgba(0, 0, 0, 0.45)';
-                ctx.lineWidth = 4;
-                ctx.strokeRect(RAIL + 2, RAIL + 2, canvas.width - RAIL * 2 - 4, canvas.height - RAIL * 2 - 4);
+                if (feltPattern) {
+                    ctx.fillStyle = feltPattern;
+                    ctx.fillRect(RAIL, RAIL, canvas.width - RAIL * 2, canvas.height - RAIL * 2);
+                }
 
-                // Head string baulk line & foot spot
-                ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
-                ctx.lineWidth = 1.5;
+                // Rubber cushion nose & inner shadow
+                ctx.strokeStyle = '#064e3b';
+                ctx.lineWidth = 5;
+                ctx.strokeRect(RAIL + 2.5, RAIL + 2.5, canvas.width - RAIL * 2 - 5, canvas.height - RAIL * 2 - 5);
+                ctx.strokeStyle = 'rgba(0, 0, 0, 0.5)';
+                ctx.lineWidth = 2;
+                ctx.strokeRect(RAIL + 4, RAIL + 4, canvas.width - RAIL * 2 - 8, canvas.height - RAIL * 2 - 8);
+
+                // Baulk line & foot spot
+                ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
+                ctx.lineWidth = 1.4;
                 ctx.beginPath();
-                ctx.moveTo(165, RAIL + 6);
-                ctx.lineTo(165, canvas.height - RAIL - 6);
+                ctx.moveTo(170, RAIL + 6);
+                ctx.lineTo(170, canvas.height - RAIL - 6);
                 ctx.stroke();
 
-                ctx.fillStyle = 'rgba(255, 255, 255, 0.25)';
+                ctx.fillStyle = 'rgba(255, 255, 255, 0.32)';
                 ctx.beginPath();
-                ctx.arc(435, canvas.height / 2, 3, 0, Math.PI * 2);
+                ctx.arc(450, canvas.height / 2, 3.2, 0, Math.PI * 2);
                 ctx.fill();
 
-                // 6 Leather Pockets
+                // 6 Deep Leather Drop Pockets with inner lip
                 pockets.forEach(p => {
-                    ctx.fillStyle = '#1f2937';
+                    ctx.fillStyle = '#292524';
                     ctx.beginPath();
-                    ctx.arc(p.x, p.y, POCKET_R + 3, 0, Math.PI * 2);
+                    ctx.arc(p.x, p.y, POCKET_R + 3.5, 0, Math.PI * 2);
                     ctx.fill();
 
-                    ctx.fillStyle = '#030712';
+                    const pGrad = ctx.createRadialGradient(p.x - 2, p.y - 2, 2, p.x, p.y, POCKET_R);
+                    pGrad.addColorStop(0, '#000000');
+                    pGrad.addColorStop(0.85, '#090d16');
+                    pGrad.addColorStop(1, '#1f2937');
+                    ctx.fillStyle = pGrad;
                     ctx.beginPath();
                     ctx.arc(p.x, p.y, POCKET_R, 0, Math.PI * 2);
                     ctx.fill();
@@ -4946,52 +5272,73 @@
 
             function drawBall(b) {
                 if (b.pocketed) return;
-                // Drop shadow on felt
-                ctx.fillStyle = 'rgba(0, 0, 0, 0.38)';
+                // Soft directional felt shadow
+                ctx.fillStyle = 'rgba(0, 0, 0, 0.44)';
                 ctx.beginPath();
-                ctx.arc(b.x + 2.5, b.y + 3, BALL_R, 0, Math.PI * 2);
+                ctx.ellipse(b.x + 3, b.y + 3.5, BALL_R * 1.02, BALL_R * 0.92, 0.3, 0, Math.PI * 2);
                 ctx.fill();
 
-                // Base sphere
+                // Phenolic resin base sphere
                 ctx.fillStyle = b.stripe ? '#f8fafc' : b.color;
                 ctx.beginPath();
                 ctx.arc(b.x, b.y, BALL_R, 0, Math.PI * 2);
                 ctx.fill();
 
-                // Colored stripe band if striped ball
+                // Striped band
                 if (b.stripe) {
                     ctx.save();
                     ctx.beginPath();
                     ctx.arc(b.x, b.y, BALL_R, 0, Math.PI * 2);
                     ctx.clip();
                     ctx.fillStyle = b.color;
-                    ctx.fillRect(b.x - BALL_R, b.y - BALL_R * 0.52, BALL_R * 2, BALL_R * 1.04);
+                    ctx.fillRect(b.x - BALL_R, b.y - BALL_R * 0.54, BALL_R * 2, BALL_R * 1.08);
                     ctx.restore();
                 }
 
-                // Number circle & number (for numbered balls)
+                // Crisp white number medallion
                 if (b.num > 0) {
                     ctx.fillStyle = '#ffffff';
                     ctx.beginPath();
-                    ctx.arc(b.x, b.y, 4.6, 0, Math.PI * 2);
+                    ctx.arc(b.x, b.y, 4.7, 0, Math.PI * 2);
                     ctx.fill();
 
                     ctx.fillStyle = '#09090b';
-                    ctx.font = 'bold 6.5px Inter, sans-serif';
+                    ctx.font = 'bold 6.8px Inter, sans-serif';
                     ctx.textAlign = 'center';
                     ctx.textBaseline = 'middle';
                     ctx.fillText(String(b.num), b.x, b.y + 0.4);
                 }
 
-                // Specular glossy highlight
-                const gloss = ctx.createRadialGradient(b.x - 3.5, b.y - 3.5, 0.5, b.x, b.y, BALL_R);
-                gloss.addColorStop(0, 'rgba(255,255,255,0.75)');
-                gloss.addColorStop(0.35, 'rgba(255,255,255,0.12)');
-                gloss.addColorStop(1, 'rgba(0,0,0,0.28)');
+                // 3D spherical shading + dual specular studio light
+                const gloss = ctx.createRadialGradient(b.x - 3.8, b.y - 3.8, 0.4, b.x, b.y, BALL_R);
+                gloss.addColorStop(0, 'rgba(255, 255, 255, 0.85)');
+                gloss.addColorStop(0.28, 'rgba(255, 255, 255, 0.16)');
+                gloss.addColorStop(0.75, 'rgba(0, 0, 0, 0.08)');
+                gloss.addColorStop(1, 'rgba(0, 0, 0, 0.42)');
                 ctx.fillStyle = gloss;
                 ctx.beginPath();
                 ctx.arc(b.x, b.y, BALL_R, 0, Math.PI * 2);
                 ctx.fill();
+            }
+
+            function findFirstHitDistance(ux, uy) {
+                const cue = balls[0];
+                let bestT = 220;
+                for (let i = 1; i < balls.length; i++) {
+                    const b = balls[i];
+                    if (b.pocketed) continue;
+                    const ocx = b.x - cue.x;
+                    const ocy = b.y - cue.y;
+                    const proj = ocx * ux + ocy * uy;
+                    if (proj <= 0) continue;
+                    const perpSq = (ocx * ocx + ocy * ocy) - proj * proj;
+                    const minSep = BALL_R * 2;
+                    if (perpSq < minSep * minSep) {
+                        const hitT = proj - Math.sqrt(minSep * minSep - perpSq);
+                        if (hitT > 0 && hitT < bestT) bestT = hitT;
+                    }
+                }
+                return bestT;
             }
 
             function drawAimingGuideAndCue() {
@@ -5002,49 +5349,86 @@
                 const dist = Math.hypot(dx, dy) || 1;
                 const ux = dx / dist;
                 const uy = dy / dist;
-                const powerRatio = Math.min(1, Math.max(0.15, dist / 220));
+                const powerRatio = Math.min(1, Math.max(0.15, dist / 225));
+                const hitDist = findFirstHitDistance(ux, uy);
 
-                // Dashed aim trajectory line
+                // Precision laser sight line to ghost ball contact point
                 ctx.save();
-                ctx.strokeStyle = 'rgba(255, 255, 255, 0.48)';
+                ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
                 ctx.lineWidth = 1.6;
                 ctx.setLineDash([5, 5]);
                 ctx.beginPath();
-                ctx.moveTo(cue.x + ux * (BALL_R + 3), cue.y + uy * (BALL_R + 3));
-                ctx.lineTo(cue.x + ux * 175, cue.y + uy * 175);
+                ctx.moveTo(cue.x + ux * (BALL_R + 2), cue.y + uy * (BALL_R + 2));
+                ctx.lineTo(cue.x + ux * hitDist, cue.y + uy * hitDist);
                 ctx.stroke();
                 ctx.restore();
 
-                // Ghost target circle at end of aim line
-                ctx.strokeStyle = 'rgba(255, 255, 255, 0.3)';
-                ctx.lineWidth = 1.2;
+                // Ghost target ball outline at exact collision spot
+                ctx.strokeStyle = 'rgba(250, 204, 21, 0.65)';
+                ctx.lineWidth = 1.4;
                 ctx.beginPath();
-                ctx.arc(cue.x + ux * 175, cue.y + uy * 175, BALL_R, 0, Math.PI * 2);
+                ctx.arc(cue.x + ux * hitDist, cue.y + uy * hitDist, BALL_R, 0, Math.PI * 2);
                 ctx.stroke();
 
-                // Wooden Cue Stick behind cue ball
-                const pullBack = 16 + powerRatio * 24;
-                const stickLen = 145;
-                const startX = cue.x - ux * pullBack;
-                const startY = cue.y - uy * pullBack;
-                const endX = cue.x - ux * (pullBack + stickLen);
-                const endY = cue.y - uy * (pullBack + stickLen);
+                // Tapered maple cue stick with Irish linen butt wrap & blue chalk tip
+                const pullBack = 15 + powerRatio * 26;
+                const stickLen = 155;
+                const tipX = cue.x - ux * pullBack;
+                const tipY = cue.y - uy * pullBack;
+                const midX = cue.x - ux * (pullBack + stickLen * 0.55);
+                const midY = cue.y - uy * (pullBack + stickLen * 0.55);
+                const buttX = cue.x - ux * (pullBack + stickLen);
+                const buttY = cue.y - uy * (pullBack + stickLen);
 
+                // Cue shadow
                 ctx.lineCap = 'round';
-                ctx.strokeStyle = '#d97706';
-                ctx.lineWidth = 5.5;
+                ctx.strokeStyle = 'rgba(0,0,0,0.35)';
+                ctx.lineWidth = 6.5;
                 ctx.beginPath();
-                ctx.moveTo(startX, startY);
-                ctx.lineTo(endX, endY);
+                ctx.moveTo(tipX + 3, tipY + 4);
+                ctx.lineTo(buttX + 3, buttY + 4);
                 ctx.stroke();
 
-                // Blue chalk tip
-                ctx.strokeStyle = '#38bdf8';
-                ctx.lineWidth = 5.5;
+                // Dark ebony butt
+                ctx.strokeStyle = '#1e1b18';
+                ctx.lineWidth = 7;
                 ctx.beginPath();
-                ctx.moveTo(startX, startY);
-                ctx.lineTo(cue.x - ux * (pullBack + 5), cue.y - uy * (pullBack + 5));
+                ctx.moveTo(midX, midY);
+                ctx.lineTo(buttX, buttY);
                 ctx.stroke();
+
+                // Maple shaft
+                ctx.strokeStyle = '#eab308';
+                ctx.lineWidth = 4.5;
+                ctx.beginPath();
+                ctx.moveTo(tipX, tipY);
+                ctx.lineTo(midX, midY);
+                ctx.stroke();
+
+                // White ferrule & blue chalk tip
+                ctx.strokeStyle = '#f8fafc';
+                ctx.lineWidth = 4.2;
+                ctx.beginPath();
+                ctx.moveTo(tipX, tipY);
+                ctx.lineTo(cue.x - ux * (pullBack + 8), cue.y - uy * (pullBack + 8));
+                ctx.stroke();
+
+                ctx.strokeStyle = '#38bdf8';
+                ctx.lineWidth = 4.2;
+                ctx.beginPath();
+                ctx.moveTo(tipX, tipY);
+                ctx.lineTo(cue.x - ux * (pullBack + 3), cue.y - uy * (pullBack + 3));
+                ctx.stroke();
+
+                // Shot Power Gauge HUD bar
+                ctx.fillStyle = 'rgba(0,0,0,0.55)';
+                ctx.fillRect(RAIL + 8, canvas.height - RAIL - 14, 90, 6);
+                const pGrad = ctx.createLinearGradient(RAIL + 8, 0, RAIL + 98, 0);
+                pGrad.addColorStop(0, '#22c55e');
+                pGrad.addColorStop(0.5, '#eab308');
+                pGrad.addColorStop(1, '#ef4444');
+                ctx.fillStyle = pGrad;
+                ctx.fillRect(RAIL + 8, canvas.height - RAIL - 14, 90 * powerRatio, 6);
             }
 
             function step() {
@@ -5062,8 +5446,10 @@
 
                     for (const p of pockets) {
                         if (Math.hypot(b.x - p.x, b.y - p.y) < POCKET_R - 1) {
+                            playArcadeSfx(135, 0.14, 'sine', 0.06);
+                            spawnImpactSparks(p.x, p.y, '#34d399', 8);
                             if (b.num === 0) {
-                                b.x = 165;
+                                b.x = 170;
                                 b.y = canvas.height / 2;
                                 b.vx = 0;
                                 b.vy = 0;
@@ -5082,14 +5468,14 @@
 
                     if (b.pocketed) return;
 
-                    const minX = RAIL + BALL_R + 2;
-                    const maxX = canvas.width - RAIL - BALL_R - 2;
-                    const minY = RAIL + BALL_R + 2;
-                    const maxY = canvas.height - RAIL - BALL_R - 2;
-                    if (b.x < minX) { b.x = minX; b.vx = Math.abs(b.vx) * 0.9; }
-                    if (b.x > maxX) { b.x = maxX; b.vx = -Math.abs(b.vx) * 0.9; }
-                    if (b.y < minY) { b.y = minY; b.vy = Math.abs(b.vy) * 0.9; }
-                    if (b.y > maxY) { b.y = maxY; b.vy = -Math.abs(b.vy) * 0.9; }
+                    const minX = RAIL + BALL_R + 3;
+                    const maxX = canvas.width - RAIL - BALL_R - 3;
+                    const minY = RAIL + BALL_R + 3;
+                    const maxY = canvas.height - RAIL - BALL_R - 3;
+                    if (b.x < minX) { b.x = minX; b.vx = Math.abs(b.vx) * 0.9; playArcadeSfx(160, 0.03, 'sine', 0.02); }
+                    if (b.x > maxX) { b.x = maxX; b.vx = -Math.abs(b.vx) * 0.9; playArcadeSfx(160, 0.03, 'sine', 0.02); }
+                    if (b.y < minY) { b.y = minY; b.vy = Math.abs(b.vy) * 0.9; playArcadeSfx(160, 0.03, 'sine', 0.02); }
+                    if (b.y > maxY) { b.y = maxY; b.vy = -Math.abs(b.vy) * 0.9; playArcadeSfx(160, 0.03, 'sine', 0.02); }
 
                     for (let j = i + 1; j < balls.length; j++) {
                         const o = balls[j];
@@ -5113,9 +5499,27 @@
                                 b.vy -= p * ny;
                                 o.vx += p * nx;
                                 o.vy += p * ny;
+                                if (p > 0.7) {
+                                    playArcadeSfx(780 + Math.min(400, p * 45), 0.025, 'triangle', Math.min(0.05, p * 0.005));
+                                    spawnImpactSparks((b.x + o.x) / 2, (b.y + o.y) / 2, '#ffffff', 4);
+                                }
                             }
                         }
                     }
+                });
+
+                // Render impact sparks
+                sparks = sparks.filter(s => s.life > 0.05);
+                sparks.forEach(s => {
+                    s.x += s.vx;
+                    s.y += s.vy;
+                    s.life *= 0.86;
+                    ctx.globalAlpha = s.life;
+                    ctx.fillStyle = s.color;
+                    ctx.beginPath();
+                    ctx.arc(s.x, s.y, 1.8, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.globalAlpha = 1;
                 });
 
                 if (wasMoving && !anyBallMoving()) {
@@ -5126,7 +5530,7 @@
                         updatePoolHud(`🏆 Rack cleared! ${winner} wins!`);
                     } else if (!pocketedThisTurn) {
                         currentPlayer = currentPlayer === 1 ? 2 : 1;
-                        updatePoolHud(`Aim with mouse & click to shoot!`);
+                        updatePoolHud(`Aim & pull distance controls power!`);
                     } else {
                         updatePoolHud(`Nice shot! Player ${currentPlayer} shoots again!`);
                     }
@@ -5139,16 +5543,16 @@
             step();
         }
 
-        /* --- Built-in Neon Snake Arcade --- */
+        /* --- Realistic Textured Snake Arcade --- */
         function renderBuiltInSnake() {
             const arena = document.getElementById('builtin-mp-arena');
             arena.innerHTML = `
-                <div class="flex items-center justify-between w-full max-w-[360px] text-xs font-extrabold">
-                    <span id="snake-score-lbl" class="text-emerald-300">🐍 Score: 0</span>
+                <div class="flex items-center justify-between w-full max-w-[380px] text-xs font-extrabold">
+                    <span id="snake-score-lbl" class="px-2.5 py-1 rounded-full bg-emerald-500/15 border border-emerald-400/30 text-emerald-300">🐍 Score: 0</span>
                     <span class="text-zinc-400">Arrow Keys / WASD</span>
                     <button onclick="renderBuiltInSnake()" class="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-white">Restart</button>
                 </div>
-                <canvas id="snake-canvas" width="360" height="320" class="rounded-2xl border border-emerald-400/35 bg-zinc-950 shadow-xl"></canvas>
+                <canvas id="snake-canvas" width="380" height="320" class="rounded-2xl border border-emerald-400/35 bg-zinc-950 shadow-2xl"></canvas>
             `;
             const canvas = document.getElementById('snake-canvas');
             const ctx = canvas.getContext('2d');
@@ -5158,6 +5562,7 @@
             let food = { x: 240, y: 160 };
             let score = 0;
             let alive = true;
+            let tickCount = 0;
 
             const keyHandler = (e) => {
                 if (!document.getElementById('snake-canvas')) {
@@ -5177,11 +5582,13 @@
                     clearInterval(timer);
                     return;
                 }
+                tickCount++;
                 const head = { x: snake[0].x + dx, y: snake[0].y + dy };
                 if (head.x < 0 || head.x >= canvas.width || head.y < 0 || head.y >= canvas.height ||
                     snake.some(s => s.x === head.x && s.y === head.y)) {
                     alive = false;
-                    ctx.fillStyle = 'rgba(0,0,0,0.7)';
+                    playArcadeSfx(140, 0.25, 'sawtooth', 0.05);
+                    ctx.fillStyle = 'rgba(0,0,0,0.75)';
                     ctx.fillRect(0, 0, canvas.width, canvas.height);
                     ctx.fillStyle = '#f43f5e';
                     ctx.font = 'bold 20px Inter, sans-serif';
@@ -5192,6 +5599,7 @@
                 snake.unshift(head);
                 if (head.x === food.x && head.y === food.y) {
                     score += 10;
+                    playArcadeSfx(620, 0.08, 'sine', 0.045);
                     const lbl = document.getElementById('snake-score-lbl');
                     if (lbl) lbl.textContent = `🐍 Score: ${score}`;
                     food = {
@@ -5202,103 +5610,279 @@
                     snake.pop();
                 }
 
-                ctx.fillStyle = '#09090b';
+                // Subtle tiled stone arena floor
+                const bgGrad = ctx.createRadialGradient(canvas.width/2, canvas.height/2, 20, canvas.width/2, canvas.height/2, 260);
+                bgGrad.addColorStop(0, '#0f172a');
+                bgGrad.addColorStop(1, '#05080f');
+                ctx.fillStyle = bgGrad;
                 ctx.fillRect(0, 0, canvas.width, canvas.height);
+                ctx.strokeStyle = 'rgba(255,255,255,0.035)';
+                ctx.lineWidth = 1;
+                for (let x = 0; x <= canvas.width; x += grid) {
+                    ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, canvas.height); ctx.stroke();
+                }
+                for (let y = 0; y <= canvas.height; y += grid) {
+                    ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(canvas.width, y); ctx.stroke();
+                }
 
-                ctx.fillStyle = '#f43f5e';
-                ctx.beginPath();
-                ctx.arc(food.x + grid / 2, food.y + grid / 2, 8, 0, Math.PI * 2);
-                ctx.fill();
+                // Realistic 3D shaded glossy apple with leaf & shadow
+                const ax = food.x + grid / 2;
+                const ay = food.y + grid / 2;
+                ctx.fillStyle = 'rgba(0,0,0,0.45)';
+                ctx.beginPath(); ctx.ellipse(ax + 1, ay + 7, 7, 3, 0, 0, Math.PI * 2); ctx.fill();
+                const appleGrad = ctx.createRadialGradient(ax - 3, ay - 3, 1, ax, ay, 8.5);
+                appleGrad.addColorStop(0, '#fca5a5');
+                appleGrad.addColorStop(0.35, '#ef4444');
+                appleGrad.addColorStop(1, '#7f1d1d');
+                ctx.fillStyle = appleGrad;
+                ctx.beginPath(); ctx.arc(ax, ay + 1, 8, 0, Math.PI * 2); ctx.fill();
+                ctx.fillStyle = '#22c55e';
+                ctx.beginPath(); ctx.ellipse(ax + 3, ay - 7, 4, 2, -0.5, 0, Math.PI * 2); ctx.fill();
 
-                snake.forEach((part, idx) => {
-                    ctx.fillStyle = idx === 0 ? '#34d399' : '#10b981';
-                    ctx.fillRect(part.x + 1, part.y + 1, grid - 2, grid - 2);
-                });
-            }, 115);
+                // Realistic scaled emerald viper segments
+                for (let idx = snake.length - 1; idx >= 0; idx--) {
+                    const part = snake[idx];
+                    const cx = part.x + grid / 2;
+                    const cy = part.y + grid / 2;
+                    const taper = idx === 0 ? 9.5 : Math.max(5.5, 9 - (idx / snake.length) * 3.5);
+
+                    ctx.fillStyle = 'rgba(0,0,0,0.4)';
+                    ctx.beginPath(); ctx.arc(cx + 1.5, cy + 2.5, taper, 0, Math.PI * 2); ctx.fill();
+
+                    const segGrad = ctx.createRadialGradient(cx - 2.5, cy - 2.5, 1, cx, cy, taper);
+                    segGrad.addColorStop(0, idx === 0 ? '#6ee7b7' : '#34d399');
+                    segGrad.addColorStop(0.6, idx % 2 === 0 ? '#10b981' : '#059669');
+                    segGrad.addColorStop(1, '#064e3b');
+                    ctx.fillStyle = segGrad;
+                    ctx.beginPath(); ctx.arc(cx, cy, taper, 0, Math.PI * 2); ctx.fill();
+
+                    if (idx === 0) {
+                        // Viper eyes & animated forked tongue
+                        const ex = dx !== 0 ? (dx > 0 ? 3 : -3) : 0;
+                        const ey = dy !== 0 ? (dy > 0 ? 3 : -3) : 0;
+                        ctx.fillStyle = '#fef08a';
+                        ctx.beginPath();
+                        ctx.arc(cx + ex + (dy !== 0 ? -4 : 0), cy + ey + (dx !== 0 ? -4 : 0), 2.1, 0, Math.PI * 2);
+                        ctx.arc(cx + ex + (dy !== 0 ? 4 : 0), cy + ey + (dx !== 0 ? 4 : 0), 2.1, 0, Math.PI * 2);
+                        ctx.fill();
+                        if (tickCount % 3 === 0) {
+                            ctx.strokeStyle = '#fb7185';
+                            ctx.lineWidth = 1.4;
+                            ctx.beginPath();
+                            ctx.moveTo(cx + (dx / grid) * 9, cy + (dy / grid) * 9);
+                            ctx.lineTo(cx + (dx / grid) * 15, cy + (dy / grid) * 15);
+                            ctx.stroke();
+                        }
+                    }
+                }
+            }, 110);
         }
 
-        /* --- Built-in Cyber Pong --- */
+        /* --- Realistic Air-Hockey / Cyber Pong --- */
         function renderBuiltInPong() {
             const arena = document.getElementById('builtin-mp-arena');
             arena.innerHTML = `
-                <div class="flex items-center justify-between w-full max-w-[480px] text-xs font-extrabold">
-                    <span id="pong-score" class="text-indigo-300">You: 0 • CPU: 0</span>
+                <div class="flex items-center justify-between w-full max-w-[500px] text-xs font-extrabold">
+                    <span id="pong-score" class="px-3 py-1 rounded-full bg-indigo-500/15 border border-indigo-400/30 text-indigo-200">You: 0 • CPU: 0</span>
                     <span class="text-zinc-400">Move mouse vertically</span>
                     <button onclick="renderBuiltInPong()" class="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-white">Reset</button>
                 </div>
-                <canvas id="pong-canvas" width="480" height="280" class="rounded-2xl border border-indigo-400/35 bg-zinc-950 max-w-full shadow-xl"></canvas>
+                <canvas id="pong-canvas" width="500" height="290" class="rounded-2xl border border-indigo-400/35 bg-zinc-950 max-w-full shadow-2xl"></canvas>
             `;
             const canvas = document.getElementById('pong-canvas');
             const ctx = canvas.getContext('2d');
-            let p1Y = 105, p2Y = 105, bx = 240, by = 140, bvx = 4.2, bvy = 3.1, s1 = 0, s2 = 0;
+            let p1Y = 110, p2Y = 110, bx = 250, by = 145, bvx = 4.5, bvy = 3.1, s1 = 0, s2 = 0;
+            let trail = [];
 
             canvas.onmousemove = (e) => {
                 const rect = canvas.getBoundingClientRect();
                 const my = (e.clientY - rect.top) * (canvas.height / rect.height);
-                p1Y = Math.max(0, Math.min(canvas.height - 70, my - 35));
+                p1Y = Math.max(4, Math.min(canvas.height - 76, my - 36));
             };
+
+            function drawPaddle(x, y, c1, c2) {
+                ctx.fillStyle = 'rgba(0,0,0,0.45)';
+                ctx.beginPath(); ctx.roundRect(x + 2, y + 3, 11, 72, 6); ctx.fill();
+                const g = ctx.createLinearGradient(x, y, x + 11, y);
+                g.addColorStop(0, c1);
+                g.addColorStop(1, c2);
+                ctx.fillStyle = g;
+                ctx.beginPath(); ctx.roundRect(x, y, 11, 72, 6); ctx.fill();
+                ctx.strokeStyle = 'rgba(255,255,255,0.45)';
+                ctx.lineWidth = 1;
+                ctx.stroke();
+            }
 
             function step() {
                 if (!document.getElementById('pong-canvas')) return;
+                trail.push({ x: bx, y: by });
+                if (trail.length > 10) trail.shift();
+
                 bx += bvx; by += bvy;
-                if (by < 8 || by > canvas.height - 8) bvy *= -1;
-                p2Y += ((by - 35) - p2Y) * 0.08;
+                if (by < 8 || by > canvas.height - 8) { bvy *= -1; playArcadeSfx(320, 0.03, 'sine', 0.025); }
+                p2Y += ((by - 36) - p2Y) * 0.085;
+                p2Y = Math.max(4, Math.min(canvas.height - 76, p2Y));
 
-                if (bx < 24 && by > p1Y && by < p1Y + 70) { bvx = Math.abs(bvx) * 1.04; }
-                if (bx > canvas.width - 24 && by > p2Y && by < p2Y + 70) { bvx = -Math.abs(bvx) * 1.04; }
+                if (bx < 26 && bx > 10 && by > p1Y - 4 && by < p1Y + 76) {
+                    const offset = (by - (p1Y + 36)) / 36;
+                    bvx = Math.min(10.5, Math.abs(bvx) * 1.045);
+                    bvy += offset * 2.2;
+                    playArcadeSfx(540, 0.04, 'triangle', 0.04);
+                }
+                if (bx > canvas.width - 26 && bx < canvas.width - 10 && by > p2Y - 4 && by < p2Y + 76) {
+                    const offset = (by - (p2Y + 36)) / 36;
+                    bvx = -Math.min(10.5, Math.abs(bvx) * 1.045);
+                    bvy += offset * 2.0;
+                    playArcadeSfx(460, 0.04, 'triangle', 0.04);
+                }
 
-                if (bx < 0) { s2++; bx = 240; by = 140; bvx = 4.2; }
-                if (bx > canvas.width) { s1++; bx = 240; by = 140; bvx = -4.2; }
+                if (bx < 0) { s2++; bx = 250; by = 145; bvx = 4.5; bvy = (Math.random() - 0.5) * 5; trail = []; }
+                if (bx > canvas.width) { s1++; bx = 250; by = 145; bvx = -4.5; bvy = (Math.random() - 0.5) * 5; trail = []; }
                 const sc = document.getElementById('pong-score');
                 if (sc) sc.textContent = `You: ${s1} • CPU: ${s2}`;
 
-                ctx.fillStyle = '#09090b'; ctx.fillRect(0, 0, canvas.width, canvas.height);
-                ctx.fillStyle = '#6366f1'; ctx.fillRect(12, p1Y, 10, 70);
-                ctx.fillStyle = '#f43f5e'; ctx.fillRect(canvas.width - 22, p2Y, 10, 70);
-                ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.arc(bx, by, 7, 0, Math.PI * 2); ctx.fill();
+                // Illuminated arena court
+                const court = ctx.createRadialGradient(250, 145, 25, 250, 145, 290);
+                court.addColorStop(0, '#111827');
+                court.addColorStop(1, '#030712');
+                ctx.fillStyle = court;
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+                ctx.strokeStyle = 'rgba(255,255,255,0.09)';
+                ctx.lineWidth = 2;
+                ctx.setLineDash([8, 8]);
+                ctx.beginPath(); ctx.moveTo(250, 0); ctx.lineTo(250, canvas.height); ctx.stroke();
+                ctx.setLineDash([]);
+                ctx.beginPath(); ctx.arc(250, 145, 38, 0, Math.PI * 2); ctx.stroke();
+
+                drawPaddle(12, p1Y, '#818cf8', '#4f46e5');
+                drawPaddle(canvas.width - 23, p2Y, '#fb7185', '#e11d48');
+
+                trail.forEach((pt, i) => {
+                    ctx.fillStyle = `rgba(129, 140, 248, ${(i / trail.length) * 0.25})`;
+                    ctx.beginPath(); ctx.arc(pt.x, pt.y, 6 * (i / trail.length), 0, Math.PI * 2); ctx.fill();
+                });
+
+                const ballGrad = ctx.createRadialGradient(bx - 2.5, by - 2.5, 1, bx, by, 8);
+                ballGrad.addColorStop(0, '#ffffff');
+                ballGrad.addColorStop(0.6, '#e0e7ff');
+                ballGrad.addColorStop(1, '#6366f1');
+                ctx.fillStyle = ballGrad;
+                ctx.beginPath(); ctx.arc(bx, by, 7.5, 0, Math.PI * 2); ctx.fill();
+
                 requestAnimationFrame(step);
             }
             step();
         }
 
-        /* --- Built-in Pulse Flappy Dash --- */
+        /* --- Realistic Atmospheric Pulse Flappy Dash --- */
         function renderBuiltInFlappy() {
             const arena = document.getElementById('builtin-mp-arena');
             arena.innerHTML = `
-                <div class="flex items-center justify-between w-full max-w-[360px] text-xs font-extrabold">
-                    <span id="flappy-score" class="text-amber-300">🐦 Score: 0</span>
+                <div class="flex items-center justify-between w-full max-w-[380px] text-xs font-extrabold">
+                    <span id="flappy-score" class="px-2.5 py-1 rounded-full bg-amber-500/15 border border-amber-400/30 text-amber-300">🐦 Score: 0</span>
                     <span class="text-zinc-400">Click canvas to flap!</span>
                     <button onclick="renderBuiltInFlappy()" class="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-white">Restart</button>
                 </div>
-                <canvas id="flappy-canvas" width="360" height="300" class="rounded-2xl border border-amber-400/35 bg-sky-950 cursor-pointer shadow-xl"></canvas>
+                <canvas id="flappy-canvas" width="380" height="310" class="rounded-2xl border border-amber-400/35 bg-sky-950 cursor-pointer shadow-2xl"></canvas>
             `;
             const canvas = document.getElementById('flappy-canvas');
             const ctx = canvas.getContext('2d');
-            let birdY = 140, vel = 0, pipes = [{ x: 360, top: 90 }], score = 0, alive = true;
-            canvas.onclick = () => { if (alive) vel = -5.5; };
+            let birdY = 140, vel = 0, pipes = [{ x: 380, top: 90 }], score = 0, alive = true, groundScroll = 0;
+            const clouds = [{ x: 60, y: 48, r: 22 }, { x: 220, y: 72, r: 28 }, { x: 340, y: 38, r: 18 }];
+            canvas.onclick = () => {
+                if (alive) {
+                    vel = -5.5;
+                    playArcadeSfx(480, 0.05, 'sine', 0.035);
+                }
+            };
 
             function step() {
                 if (!document.getElementById('flappy-canvas') || !alive) return;
-                vel += 0.32; birdY += vel;
-                if (pipes[pipes.length - 1].x < 190) pipes.push({ x: 370, top: 45 + Math.random() * 125 });
+                vel += 0.31; birdY += vel;
+                groundScroll = (groundScroll + 2.6) % 24;
+                if (pipes[pipes.length - 1].x < 200) pipes.push({ x: 390, top: 45 + Math.random() * 130 });
                 pipes.forEach(p => {
                     p.x -= 2.6;
-                    if (Math.abs(p.x - 80) < 22 && (birdY - 10 < p.top || birdY + 10 > p.top + 95)) alive = false;
-                    if (!p.passed && p.x < 60) { p.passed = true; score++; const el = document.getElementById('flappy-score'); if (el) el.textContent = `🐦 Score: ${score}`; }
+                    if (Math.abs(p.x - 85) < 23 && (birdY - 10 < p.top || birdY + 10 > p.top + 98)) alive = false;
+                    if (!p.passed && p.x < 65) {
+                        p.passed = true; score++;
+                        playArcadeSfx(740, 0.07, 'triangle', 0.04);
+                        const el = document.getElementById('flappy-score');
+                        if (el) el.textContent = `🐦 Score: ${score}`;
+                    }
                 });
-                if (birdY < 0 || birdY > canvas.height) alive = false;
+                if (birdY < 10 || birdY > canvas.height - 24) alive = false;
 
-                ctx.fillStyle = '#0c4a6e'; ctx.fillRect(0, 0, canvas.width, canvas.height);
-                ctx.fillStyle = '#10b981';
-                pipes.forEach(p => {
-                    ctx.fillRect(p.x, 0, 34, p.top);
-                    ctx.fillRect(p.x, p.top + 95, 34, canvas.height);
+                // Realistic sunset-to-twilight sky gradient
+                const sky = ctx.createLinearGradient(0, 0, 0, canvas.height);
+                sky.addColorStop(0, '#0284c7');
+                sky.addColorStop(0.65, '#38bdf8');
+                sky.addColorStop(1, '#bae6fd');
+                ctx.fillStyle = sky;
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+                // Drifting volumetric clouds
+                clouds.forEach(c => {
+                    c.x -= 0.4;
+                    if (c.x < -50) c.x = canvas.width + 50;
+                    ctx.fillStyle = 'rgba(255,255,255,0.65)';
+                    ctx.beginPath();
+                    ctx.arc(c.x, c.y, c.r, 0, Math.PI * 2);
+                    ctx.arc(c.x + c.r * 0.8, c.y + 4, c.r * 0.75, 0, Math.PI * 2);
+                    ctx.arc(c.x - c.r * 0.8, c.y + 5, c.r * 0.7, 0, Math.PI * 2);
+                    ctx.fill();
                 });
-                ctx.fillStyle = '#facc15'; ctx.beginPath(); ctx.arc(80, birdY, 12, 0, Math.PI * 2); ctx.fill();
+
+                // Cylindrical metallic emerald pipes with flared rims
+                pipes.forEach(p => {
+                    const pGrad = ctx.createLinearGradient(p.x, 0, p.x + 38, 0);
+                    pGrad.addColorStop(0, '#065f46');
+                    pGrad.addColorStop(0.3, '#34d399');
+                    pGrad.addColorStop(0.7, '#10b981');
+                    pGrad.addColorStop(1, '#064e3b');
+                    ctx.fillStyle = pGrad;
+                    ctx.fillRect(p.x, 0, 38, p.top);
+                    ctx.fillRect(p.x - 3, p.top - 14, 44, 14);
+                    ctx.fillRect(p.x, p.top + 98, 38, canvas.height - (p.top + 98));
+                    ctx.fillRect(p.x - 3, p.top + 98, 44, 14);
+                });
+
+                // Textured grass & soil ground strip
+                ctx.fillStyle = '#15803d';
+                ctx.fillRect(0, canvas.height - 20, canvas.width, 6);
+                ctx.fillStyle = '#78350f';
+                ctx.fillRect(0, canvas.height - 14, canvas.width, 14);
+                ctx.fillStyle = '#22c55e';
+                for (let gx = -groundScroll; gx < canvas.width; gx += 24) {
+                    ctx.fillRect(gx, canvas.height - 20, 12, 6);
+                }
+
+                // Tilted 3D shaded bird sprite
+                ctx.save();
+                ctx.translate(85, birdY);
+                ctx.rotate(Math.max(-0.45, Math.min(0.75, vel * 0.08)));
+                const bGrad = ctx.createRadialGradient(-3, -3, 2, 0, 0, 13);
+                bGrad.addColorStop(0, '#fef08a');
+                bGrad.addColorStop(0.6, '#facc15');
+                bGrad.addColorStop(1, '#ca8a04');
+                ctx.fillStyle = bGrad;
+                ctx.beginPath(); ctx.ellipse(0, 0, 13, 10.5, 0, 0, Math.PI * 2); ctx.fill();
+                // Wing
+                ctx.fillStyle = '#fef9c3';
+                ctx.beginPath(); ctx.ellipse(-3, 2, 6, 4, -0.3, 0, Math.PI * 2); ctx.fill();
+                // Eye & beak
+                ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.arc(5, -3, 3.5, 0, Math.PI * 2); ctx.fill();
+                ctx.fillStyle = '#09090b'; ctx.beginPath(); ctx.arc(6, -3, 1.7, 0, Math.PI * 2); ctx.fill();
+                ctx.fillStyle = '#f97316';
+                ctx.beginPath(); ctx.moveTo(11, -1); ctx.lineTo(18, 2); ctx.lineTo(11, 5); ctx.closePath(); ctx.fill();
+                ctx.restore();
+
                 if (!alive) {
-                    ctx.fillStyle = 'rgba(0,0,0,0.65)'; ctx.fillRect(0, 0, canvas.width, canvas.height);
-                    ctx.fillStyle = '#fff'; ctx.font = 'bold 18px Inter, sans-serif'; ctx.textAlign = 'center';
-                    ctx.fillText(`Crashed! Score: ${score}`, 180, 150);
+                    playArcadeSfx(145, 0.22, 'sawtooth', 0.05);
+                    ctx.fillStyle = 'rgba(0,0,0,0.68)'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+                    ctx.fillStyle = '#fff'; ctx.font = 'bold 19px Inter, sans-serif'; ctx.textAlign = 'center';
+                    ctx.fillText(`Crashed! Score: ${score}`, canvas.width / 2, canvas.height / 2);
                     return;
                 }
                 requestAnimationFrame(step);
@@ -5306,10 +5890,11 @@
             step();
         }
 
-        /* --- Built-in 2048 Number Merge --- */
+        /* --- Tactile 2048 Number Merge --- */
         function renderBuiltIn2048() {
             const arena = document.getElementById('builtin-mp-arena');
             let board = Array(16).fill(0);
+            let score = 0;
             function addTile() {
                 const empty = board.map((v, i) => v === 0 ? i : -1).filter(i => i !== -1);
                 if (empty.length) board[empty[Math.floor(Math.random() * empty.length)]] = Math.random() < 0.9 ? 2 : 4;
@@ -5319,12 +5904,31 @@
             function slideRow(row) {
                 let arr = row.filter(v => v !== 0);
                 for (let i = 0; i < arr.length - 1; i++) {
-                    if (arr[i] === arr[i + 1]) { arr[i] *= 2; arr[i + 1] = 0; }
+                    if (arr[i] === arr[i + 1]) {
+                        arr[i] *= 2;
+                        score += arr[i];
+                        arr[i + 1] = 0;
+                    }
                 }
                 arr = arr.filter(v => v !== 0);
                 while (arr.length < 4) arr.push(0);
                 return arr;
             }
+
+            const tileStyles = {
+                0: 'bg-zinc-950/75 text-transparent shadow-inner',
+                2: 'bg-gradient-to-br from-stone-100 to-stone-300 text-zinc-900 shadow-md',
+                4: 'bg-gradient-to-br from-amber-100 to-amber-300 text-zinc-900 shadow-md',
+                8: 'bg-gradient-to-br from-orange-400 to-orange-600 text-white shadow-md',
+                16: 'bg-gradient-to-br from-orange-500 to-red-600 text-white shadow-md',
+                32: 'bg-gradient-to-br from-rose-500 to-rose-700 text-white shadow-lg',
+                64: 'bg-gradient-to-br from-red-600 to-rose-800 text-white shadow-lg',
+                128: 'bg-gradient-to-br from-amber-300 to-yellow-500 text-zinc-950 shadow-[0_0_16px_rgba(250,204,21,0.5)]',
+                256: 'bg-gradient-to-br from-yellow-300 to-amber-500 text-zinc-950 shadow-[0_0_20px_rgba(250,204,21,0.65)]',
+                512: 'bg-gradient-to-br from-emerald-400 to-teal-600 text-white shadow-[0_0_20px_rgba(52,211,153,0.65)]',
+                1024: 'bg-gradient-to-br from-sky-400 to-indigo-600 text-white shadow-[0_0_22px_rgba(56,189,248,0.75)]',
+                2048: 'bg-gradient-to-br from-fuchsia-400 to-purple-700 text-white shadow-[0_0_26px_rgba(217,70,239,0.85)]'
+            };
 
             window.move2048 = (dir) => {
                 const prev = board.join(',');
@@ -5340,15 +5944,21 @@
                         else board[i + j*4] = line[j];
                     }
                 }
-                if (board.join(',') !== prev) addTile();
+                if (board.join(',') !== prev) {
+                    addTile();
+                    playArcadeSfx(420, 0.045, 'sine', 0.03);
+                }
                 draw();
             };
 
             function draw() {
                 arena.innerHTML = `
-                    <div class="text-xs font-extrabold text-amber-300">🔢 2048 Merge • Slide tiles to reach 2048!</div>
-                    <div class="grid grid-cols-4 gap-2 p-3 rounded-2xl bg-zinc-900 border border-white/15">
-                        ${board.map(v => `<div class="w-14 h-14 rounded-xl flex items-center justify-center font-black text-sm ${v ? 'bg-indigo-500/35 text-white border border-indigo-400/40' : 'bg-black/50 text-zinc-700'}">${v || ''}</div>`).join('')}
+                    <div class="flex items-center justify-between w-full max-w-[290px] text-xs font-extrabold">
+                        <span class="text-amber-300">🔢 2048 Merge</span>
+                        <span class="px-2.5 py-0.5 rounded-full bg-white/10 text-white">Score: ${score}</span>
+                    </div>
+                    <div class="grid grid-cols-4 gap-2 p-3 rounded-3xl bg-gradient-to-b from-zinc-800 to-zinc-950 border border-white/15 shadow-2xl">
+                        ${board.map(v => `<div class="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl flex items-center justify-center font-black text-base border border-white/10 ${tileStyles[v] || 'bg-indigo-600 text-white'}">${v || ''}</div>`).join('')}
                     </div>
                     <div class="flex gap-2">
                         <button onclick="move2048('L')" class="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-bold">⬅ Left</button>
@@ -5362,7 +5972,7 @@
             draw();
         }
 
-        /* --- Built-in Emoji Memory Match --- */
+        /* --- Glossy Card Emoji Memory Match --- */
         function renderBuiltInMemory() {
             const arena = document.getElementById('builtin-mp-arena');
             const icons = ['🚀','🎮','🦊','🔥','⚡','👑','💎','🎧'];
@@ -5374,6 +5984,7 @@
                 if (!c || c.open || c.matched || flipped.length >= 2) return;
                 c.open = true;
                 flipped.push(c);
+                playArcadeSfx(520, 0.04, 'sine', 0.03);
                 draw();
                 if (flipped.length === 2) {
                     moves++;
@@ -5381,6 +5992,7 @@
                     if (a.icon === b.icon) {
                         a.matched = b.matched = true;
                         flipped = [];
+                        playArcadeSfx(760, 0.09, 'triangle', 0.04);
                         draw();
                     } else {
                         setTimeout(() => { a.open = b.open = false; flipped = []; draw(); }, 650);
@@ -5390,9 +6002,9 @@
 
             function draw() {
                 arena.innerHTML = `
-                    <div class="text-xs font-extrabold text-indigo-300">🧠 Memory Match • Moves: ${moves}</div>
-                    <div class="grid grid-cols-4 gap-2">
-                        ${deck.map((c, idx) => `<button onclick="flipMemCard(${idx})" class="w-14 h-14 rounded-xl text-xl font-bold border ${c.open || c.matched ? 'bg-indigo-500/30 border-indigo-400/50' : 'bg-white/10 border-white/15'}">${c.open || c.matched ? c.icon : '❓'}</button>`).join('')}
+                    <div class="px-3.5 py-1 rounded-full bg-white/5 border border-white/10 text-xs font-extrabold text-indigo-300">🧠 Memory Match • Moves: ${moves}</div>
+                    <div class="grid grid-cols-4 gap-2.5 p-3 rounded-3xl bg-zinc-900/90 border border-white/15 shadow-2xl">
+                        ${deck.map((c, idx) => `<button onclick="flipMemCard(${idx})" class="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl text-2xl font-bold transition transform active:scale-95 shadow-md ${c.matched ? 'bg-gradient-to-br from-emerald-500/35 to-teal-700/40 border border-emerald-400/60' : c.open ? 'bg-gradient-to-br from-white/20 to-white/10 border border-indigo-400/60' : 'bg-gradient-to-br from-indigo-600/45 to-slate-900 border border-white/15 hover:border-indigo-400/50'}">${c.open || c.matched ? c.icon : '✦'}</button>`).join('')}
                     </div>
                     <button onclick="renderBuiltInMemory()" class="px-4 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-bold">New Shuffle</button>
                 `;
@@ -5400,7 +6012,7 @@
             draw();
         }
 
-        /* --- Built-in Rock Paper Scissors Blitz --- */
+        /* --- Tactile Rock Paper Scissors Blitz --- */
         function renderBuiltInRPS() {
             const arena = document.getElementById('builtin-mp-arena');
             let wins = 0, losses = 0;
@@ -5410,48 +6022,61 @@
                 let res = 'Draw!';
                 if ((pick === 'Rock' && cpu === 'Scissors') || (pick === 'Paper' && cpu === 'Rock') || (pick === 'Scissors' && cpu === 'Paper')) {
                     wins++; res = 'You Win! 🎉';
+                    playArcadeSfx(680, 0.08, 'triangle', 0.04);
                 } else if (pick !== cpu) {
                     losses++; res = 'CPU Wins!';
+                    playArcadeSfx(220, 0.09, 'sawtooth', 0.035);
+                } else {
+                    playArcadeSfx(440, 0.06, 'sine', 0.03);
                 }
                 document.getElementById('rps-res').textContent = `You: ${pick} vs CPU: ${cpu} → ${res}`;
                 document.getElementById('rps-score').textContent = `Wins: ${wins} • Losses: ${losses}`;
             };
             arena.innerHTML = `
-                <div id="rps-score" class="text-xs font-extrabold text-emerald-300">Wins: 0 • Losses: 0</div>
-                <div id="rps-res" class="text-sm font-black text-white">Choose your move below!</div>
+                <div id="rps-score" class="px-3.5 py-1 rounded-full bg-emerald-500/15 border border-emerald-400/30 text-xs font-extrabold text-emerald-300">Wins: 0 • Losses: 0</div>
+                <div id="rps-res" class="text-sm font-black text-white px-4 py-2 rounded-2xl bg-white/5 border border-white/10">Choose your move below!</div>
                 <div class="flex gap-3">
-                    <button onclick="playRpsRound('Rock')" class="px-4 py-3 rounded-2xl bg-white/10 hover:bg-white/20 text-sm font-extrabold">🪨 Rock</button>
-                    <button onclick="playRpsRound('Paper')" class="px-4 py-3 rounded-2xl bg-white/10 hover:bg-white/20 text-sm font-extrabold">📄 Paper</button>
-                    <button onclick="playRpsRound('Scissors')" class="px-4 py-3 rounded-2xl bg-white/10 hover:bg-white/20 text-sm font-extrabold">✂️ Scissors</button>
+                    <button onclick="playRpsRound('Rock')" class="px-5 py-3.5 rounded-2xl bg-gradient-to-b from-white/15 to-white/5 hover:from-white/20 hover:to-white/10 border border-white/15 shadow-lg text-sm font-extrabold transition transform active:scale-95">🪨 Rock</button>
+                    <button onclick="playRpsRound('Paper')" class="px-5 py-3.5 rounded-2xl bg-gradient-to-b from-white/15 to-white/5 hover:from-white/20 hover:to-white/10 border border-white/15 shadow-lg text-sm font-extrabold transition transform active:scale-95">📄 Paper</button>
+                    <button onclick="playRpsRound('Scissors')" class="px-5 py-3.5 rounded-2xl bg-gradient-to-b from-white/15 to-white/5 hover:from-white/20 hover:to-white/10 border border-white/15 shadow-lg text-sm font-extrabold transition transform active:scale-95">✂️ Scissors</button>
                 </div>
             `;
         }
 
-        /* --- Built-in Classic Block Stacker --- */
+        /* --- Beveled 3D Classic Block Stacker (Tetris) --- */
         function renderBuiltInTetris() {
             const arena = document.getElementById('builtin-mp-arena');
             arena.innerHTML = `
                 <div class="flex items-center justify-between w-full max-w-[260px] text-xs font-extrabold">
-                    <span id="tetris-score" class="text-sky-300">🧱 Score: 0</span>
+                    <span id="tetris-score" class="px-2.5 py-1 rounded-full bg-sky-500/15 border border-sky-400/30 text-sky-300">🧱 Score: 0</span>
                     <button onclick="renderBuiltInTetris()" class="px-2.5 py-1 rounded-lg bg-white/10 text-white">Restart</button>
                 </div>
-                <canvas id="tetris-canvas" width="200" height="320" class="rounded-2xl border border-sky-400/35 bg-zinc-950 shadow-xl"></canvas>
+                <canvas id="tetris-canvas" width="200" height="320" class="rounded-2xl border border-sky-400/35 bg-zinc-950 shadow-2xl"></canvas>
                 <div class="flex gap-2">
-                    <button onclick="tetrisMove(-1)" class="px-3 py-1.5 rounded-xl bg-white/10 text-xs font-bold">⬅</button>
-                    <button onclick="tetrisRotate()" class="px-3 py-1.5 rounded-xl bg-white/10 text-xs font-bold">🔄 Rotate</button>
-                    <button onclick="tetrisMove(1)" class="px-3 py-1.5 rounded-xl bg-white/10 text-xs font-bold">➡</button>
-                    <button onclick="tetrisDrop()" class="px-3 py-1.5 rounded-xl bg-white/10 text-xs font-bold">⬇</button>
+                    <button onclick="tetrisMove(-1)" class="px-3.5 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-bold">⬅</button>
+                    <button onclick="tetrisRotate()" class="px-3.5 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-bold">🔄 Rotate</button>
+                    <button onclick="tetrisMove(1)" class="px-3.5 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-bold">➡</button>
+                    <button onclick="tetrisDrop()" class="px-3.5 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-bold">⬇</button>
                 </div>
             `;
             const canvas = document.getElementById('tetris-canvas');
             const ctx = canvas.getContext('2d');
             const COLS = 10, ROWS = 16, SZ = 20;
-            const grid = Array.from({ length: ROWS }, () => Array(COLS).fill(0));
-            const shapes = [[[1,1,1,1]], [[1,1],[1,1]], [[0,1,0],[1,1,1]], [[1,0,0],[1,1,1]], [[0,0,1],[1,1,1]]];
-            let cur = { m: shapes[0], x: 3, y: 0 }, score = 0;
+            const grid = Array.from({ length: ROWS }, () => Array(COLS).fill(null));
+            const pieces = [
+                { m: [[1,1,1,1]], c: '#38bdf8' },
+                { m: [[1,1],[1,1]], c: '#facc15' },
+                { m: [[0,1,0],[1,1,1]], c: '#c084fc' },
+                { m: [[1,0,0],[1,1,1]], c: '#fb923c' },
+                { m: [[0,0,1],[1,1,1]], c: '#60a5fa' },
+                { m: [[0,1,1],[1,1,0]], c: '#4ade80' },
+                { m: [[1,1,0],[0,1,1]], c: '#f87171' }
+            ];
+            let cur = { ...pieces[0], x: 3, y: 0 }, score = 0;
 
             function spawn() {
-                cur = { m: shapes[Math.floor(Math.random() * shapes.length)], x: 3, y: 0 };
+                const p = pieces[Math.floor(Math.random() * pieces.length)];
+                cur = { m: p.m, c: p.c, x: 3, y: 0 };
             }
             function collide(nx, ny, nm) {
                 for (let r = 0; r < nm.length; r++)
@@ -5459,18 +6084,35 @@
                         if (nm[r][c] && (nx+c < 0 || nx+c >= COLS || ny+r >= ROWS || (ny+r >= 0 && grid[ny+r][nx+c]))) return true;
                 return false;
             }
+            function drawBevelBlock(x, y, color, alpha = 1) {
+                ctx.globalAlpha = alpha;
+                ctx.fillStyle = color;
+                ctx.fillRect(x * SZ + 1, y * SZ + 1, SZ - 2, SZ - 2);
+                ctx.fillStyle = 'rgba(255,255,255,0.35)';
+                ctx.fillRect(x * SZ + 1, y * SZ + 1, SZ - 2, 3);
+                ctx.fillStyle = 'rgba(0,0,0,0.35)';
+                ctx.fillRect(x * SZ + 1, (y + 1) * SZ - 4, SZ - 2, 3);
+                ctx.globalAlpha = 1;
+            }
             window.tetrisMove = (d) => { if (!collide(cur.x + d, cur.y, cur.m)) cur.x += d; draw(); };
             window.tetrisRotate = () => {
                 const rot = cur.m[0].map((_, i) => cur.m.map(row => row[i]).reverse());
-                if (!collide(cur.x, cur.y, rot)) cur.m = rot;
+                if (!collide(cur.x, cur.y, rot)) { cur.m = rot; playArcadeSfx(520, 0.03, 'sine', 0.025); }
                 draw();
             };
             window.tetrisDrop = () => {
                 if (!collide(cur.x, cur.y + 1, cur.m)) cur.y++;
                 else {
-                    cur.m.forEach((row, r) => row.forEach((v, c) => { if (v && cur.y + r >= 0) grid[cur.y + r][cur.x + c] = 1; }));
+                    cur.m.forEach((row, r) => row.forEach((v, c) => { if (v && cur.y + r >= 0) grid[cur.y + r][cur.x + c] = cur.c; }));
+                    playArcadeSfx(240, 0.04, 'triangle', 0.03);
                     for (let r = ROWS - 1; r >= 0; r--) {
-                        if (grid[r].every(v => v)) { grid.splice(r, 1); grid.unshift(Array(COLS).fill(0)); score += 100; r++; }
+                        if (grid[r].every(v => v)) {
+                            grid.splice(r, 1);
+                            grid.unshift(Array(COLS).fill(null));
+                            score += 100;
+                            playArcadeSfx(780, 0.1, 'sine', 0.05);
+                            r++;
+                        }
                     }
                     const sc = document.getElementById('tetris-score');
                     if (sc) sc.textContent = `🧱 Score: ${score}`;
@@ -5480,74 +6122,140 @@
             };
             function draw() {
                 if (!document.getElementById('tetris-canvas')) return;
-                ctx.fillStyle = '#09090b'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+                ctx.fillStyle = '#070a12'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+                ctx.strokeStyle = 'rgba(255,255,255,0.04)';
+                for (let c = 0; c <= COLS; c++) { ctx.beginPath(); ctx.moveTo(c*SZ, 0); ctx.lineTo(c*SZ, canvas.height); ctx.stroke(); }
+                for (let r = 0; r <= ROWS; r++) { ctx.beginPath(); ctx.moveTo(0, r*SZ); ctx.lineTo(canvas.width, r*SZ); ctx.stroke(); }
+
+                // Ghost drop preview
+                let ghostY = cur.y;
+                while (!collide(cur.x, ghostY + 1, cur.m)) ghostY++;
+                cur.m.forEach((row, r) => row.forEach((v, c) => {
+                    if (v) drawBevelBlock(cur.x + c, ghostY + r, cur.c, 0.18);
+                }));
+
                 for (let r = 0; r < ROWS; r++)
                     for (let c = 0; c < COLS; c++)
-                        if (grid[r][c]) { ctx.fillStyle = '#6366f1'; ctx.fillRect(c*SZ+1, r*SZ+1, SZ-2, SZ-2); }
+                        if (grid[r][c]) drawBevelBlock(c, r, grid[r][c], 1);
                 cur.m.forEach((row, r) => row.forEach((v, c) => {
-                    if (v) { ctx.fillStyle = '#38bdf8'; ctx.fillRect((cur.x+c)*SZ+1, (cur.y+r)*SZ+1, SZ-2, SZ-2); }
+                    if (v) drawBevelBlock(cur.x + c, cur.y + r, cur.c, 1);
                 }));
             }
             const iv = setInterval(() => {
                 if (!document.getElementById('tetris-canvas')) { clearInterval(iv); return; }
                 window.tetrisDrop();
-            }, 550);
+            }, 540);
             draw();
         }
 
-        /* --- Built-in Neon Brick Breaker --- */
+        /* --- Realistic Metallic Neon Brick Breaker --- */
         function renderBuiltInBreakout() {
             const arena = document.getElementById('builtin-mp-arena');
             arena.innerHTML = `
-                <div class="flex items-center justify-between w-full max-w-[440px] text-xs font-extrabold">
-                    <span id="brk-score" class="text-rose-300">🧱 Score: 0</span>
+                <div class="flex items-center justify-between w-full max-w-[460px] text-xs font-extrabold">
+                    <span id="brk-score" class="px-2.5 py-1 rounded-full bg-rose-500/15 border border-rose-400/30 text-rose-300">🧱 Score: 0</span>
                     <span class="text-zinc-400">Move mouse to steer paddle</span>
-                    <button onclick="renderBuiltInBreakout()" class="px-2.5 py-1 rounded-lg bg-white/10 text-white">Restart</button>
+                    <button onclick="renderBuiltInBreakout()" class="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-white">Restart</button>
                 </div>
-                <canvas id="brk-canvas" width="440" height="290" class="rounded-2xl border border-rose-400/35 bg-zinc-950 max-w-full shadow-xl"></canvas>
+                <canvas id="brk-canvas" width="460" height="300" class="rounded-2xl border border-rose-400/35 bg-zinc-950 max-w-full shadow-2xl"></canvas>
             `;
             const canvas = document.getElementById('brk-canvas');
             const ctx = canvas.getContext('2d');
-            let padX = 180, bx = 220, by = 220, vx = 3.4, vy = -3.4, score = 0;
+            let padX = 188, bx = 230, by = 225, vx = 3.5, vy = -3.6, score = 0;
+            let particles = [];
             const bricks = [];
-            const colors = ['#f43f5e', '#f59e0b', '#10b981', '#6366f1'];
+            const rowPalettes = [
+                ['#fb7185', '#be123c'],
+                ['#fbbf24', '#b45309'],
+                ['#34d399', '#047857'],
+                ['#818cf8', '#4338ca']
+            ];
             for (let r = 0; r < 4; r++) {
                 for (let c = 0; c < 7; c++) {
-                    bricks.push({ x: 16 + c * 59, y: 24 + r * 22, w: 53, h: 15, color: colors[r], alive: true });
+                    bricks.push({ x: 18 + c * 61, y: 24 + r * 23, w: 55, h: 16, pal: rowPalettes[r], alive: true });
                 }
             }
             canvas.onmousemove = (e) => {
                 const rect = canvas.getBoundingClientRect();
                 const mx = (e.clientX - rect.left) * (canvas.width / rect.width);
-                padX = Math.max(0, Math.min(canvas.width - 80, mx - 40));
+                padX = Math.max(4, Math.min(canvas.width - 88, mx - 42));
             };
             function step() {
                 if (!document.getElementById('brk-canvas')) return;
                 bx += vx; by += vy;
-                if (bx < 7 || bx > canvas.width - 7) vx *= -1;
-                if (by < 7) vy *= -1;
-                if (by > canvas.height - 24 && bx > padX && bx < padX + 80) vy = -Math.abs(vy);
-                if (by > canvas.height) { bx = 220; by = 220; vy = -3.4; }
+                if (bx < 7 || bx > canvas.width - 7) { vx *= -1; playArcadeSfx(320, 0.03, 'sine', 0.025); }
+                if (by < 7) { vy *= -1; playArcadeSfx(320, 0.03, 'sine', 0.025); }
+                if (by > canvas.height - 25 && by < canvas.height - 10 && bx > padX - 4 && bx < padX + 88) {
+                    const hitPos = (bx - (padX + 42)) / 42;
+                    vy = -Math.abs(vy);
+                    vx = hitPos * 5.2;
+                    playArcadeSfx(520, 0.04, 'triangle', 0.04);
+                }
+                if (by > canvas.height) { bx = 230; by = 225; vx = 3.4; vy = -3.6; }
 
                 bricks.forEach(b => {
-                    if (b.alive && bx > b.x && bx < b.x + b.w && by > b.y && by < b.y + b.h) {
+                    if (b.alive && bx > b.x - 5 && bx < b.x + b.w + 5 && by > b.y - 5 && by < b.y + b.h + 5) {
                         b.alive = false; vy *= -1; score += 10;
+                        playArcadeSfx(640 + score, 0.045, 'triangle', 0.04);
+                        for (let i = 0; i < 8; i++) {
+                            particles.push({
+                                x: b.x + b.w / 2,
+                                y: b.y + b.h / 2,
+                                vx: (Math.random() - 0.5) * 5,
+                                vy: (Math.random() - 0.5) * 5,
+                                life: 1,
+                                color: b.pal[0]
+                            });
+                        }
                         const el = document.getElementById('brk-score');
                         if (el) el.textContent = `🧱 Score: ${score}`;
                     }
                 });
 
-                ctx.fillStyle = '#09090b'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+                const bg = ctx.createRadialGradient(230, 150, 25, 230, 150, 270);
+                bg.addColorStop(0, '#0f172a');
+                bg.addColorStop(1, '#030712');
+                ctx.fillStyle = bg;
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+
                 bricks.forEach(b => {
-                    if (b.alive) { ctx.fillStyle = b.color; ctx.fillRect(b.x, b.y, b.w, b.h); }
+                    if (!b.alive) return;
+                    const g = ctx.createLinearGradient(b.x, b.y, b.x, b.y + b.h);
+                    g.addColorStop(0, b.pal[0]);
+                    g.addColorStop(1, b.pal[1]);
+                    ctx.fillStyle = g;
+                    ctx.beginPath(); ctx.roundRect(b.x, b.y, b.w, b.h, 4); ctx.fill();
+                    ctx.fillStyle = 'rgba(255,255,255,0.32)';
+                    ctx.fillRect(b.x + 2, b.y + 1, b.w - 4, 3);
                 });
-                ctx.fillStyle = '#38bdf8'; ctx.fillRect(padX, canvas.height - 16, 80, 10);
-                ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.arc(bx, by, 7, 0, Math.PI * 2); ctx.fill();
+
+                particles = particles.filter(p => p.life > 0.05);
+                particles.forEach(p => {
+                    p.x += p.vx; p.y += p.vy; p.life *= 0.88;
+                    ctx.globalAlpha = p.life;
+                    ctx.fillStyle = p.color;
+                    ctx.fillRect(p.x, p.y, 3, 3);
+                    ctx.globalAlpha = 1;
+                });
+
+                // Metallic chrome paddle
+                const pGrad = ctx.createLinearGradient(padX, canvas.height - 18, padX, canvas.height - 8);
+                pGrad.addColorStop(0, '#7dd3fc');
+                pGrad.addColorStop(0.5, '#0284c7');
+                pGrad.addColorStop(1, '#0c4a6e');
+                ctx.fillStyle = pGrad;
+                ctx.beginPath(); ctx.roundRect(padX, canvas.height - 18, 84, 10, 5); ctx.fill();
+
+                // Glossy energy ball
+                const bGrad = ctx.createRadialGradient(bx - 2, by - 2, 1, bx, by, 7);
+                bGrad.addColorStop(0, '#ffffff');
+                bGrad.addColorStop(1, '#38bdf8');
+                ctx.fillStyle = bGrad;
+                ctx.beginPath(); ctx.arc(bx, by, 7, 0, Math.PI * 2); ctx.fill();
                 requestAnimationFrame(step);
             }
             step();
         }
-
         function openModal(id) {
             if (id === 'group-modal') {
                 const checklist = document.getElementById('group-friend-checklist');
