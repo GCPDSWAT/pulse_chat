@@ -140,6 +140,43 @@
 </head>
 <body class="h-screen w-screen flex flex-col select-none">
 
+    <!-- ==================== ACCOUNT SUSPENDED / BANNED LOCKOUT SCREEN ==================== -->
+    <div id="banned-screen" class="hidden fixed inset-0 z-[9999] bg-[#09090b] flex items-center justify-center p-4">
+        <div class="glass-card rounded-3xl p-6 sm:p-8 w-full max-w-md space-y-5 shadow-2xl border border-rose-500/40 text-center">
+            <div class="w-16 h-16 mx-auto rounded-2xl bg-rose-500/20 border border-rose-500/40 flex items-center justify-center text-3xl shadow-lg">
+                🚫
+            </div>
+            <div class="space-y-1.5">
+                <span class="px-2.5 py-0.5 rounded-full bg-rose-500/20 border border-rose-400/35 text-rose-300 text-[10px] font-extrabold uppercase tracking-wider">Access Restricted</span>
+                <h1 class="text-2xl font-black tracking-tight text-white">Account Suspended</h1>
+                <p class="text-xs text-zinc-400">Your access to PulseChat has been suspended by an administrator.</p>
+            </div>
+
+            <div class="p-4 rounded-2xl bg-black/60 border border-white/10 text-left space-y-3 text-xs">
+                <div>
+                    <div class="text-[10px] font-bold uppercase tracking-wider text-zinc-400">Account</div>
+                    <div id="banned-screen-tag" class="mono font-extrabold text-rose-300 text-sm mt-0.5">User#0000</div>
+                </div>
+                <div class="border-t border-white/10 pt-2.5">
+                    <div class="text-[10px] font-bold uppercase tracking-wider text-zinc-400">Reason for Suspension</div>
+                    <div id="banned-screen-reason" class="font-bold text-white mt-0.5 break-words">Violation of PulseChat rules</div>
+                </div>
+                <div class="border-t border-white/10 pt-2.5 flex items-center justify-between gap-2">
+                    <div>
+                        <div class="text-[10px] font-bold uppercase tracking-wider text-zinc-400">Suspension Length</div>
+                        <div id="banned-screen-duration" class="font-extrabold text-amber-300 mt-0.5">Permanent</div>
+                    </div>
+                    <div class="text-right">
+                        <div class="text-[10px] font-bold uppercase tracking-wider text-zinc-400">Time Remaining</div>
+                        <div id="banned-screen-countdown" class="mono font-extrabold text-white mt-0.5">Permanent</div>
+                    </div>
+                </div>
+            </div>
+
+            <p class="text-[11px] text-zinc-500">You cannot access chats, calls, or games while this suspension is active.</p>
+        </div>
+    </div>
+
     <!-- ==================== CHANGE 1: LOGIN SCREEN ==================== -->
     <div id="login-screen" class="fixed inset-0 z-[100] bg-[#09090b]/95 backdrop-blur-xl flex items-center justify-center p-4">
         <div class="glass-card rounded-3xl p-6 sm:p-8 w-full max-w-md space-y-5 shadow-2xl border border-white/15">
@@ -182,6 +219,45 @@
             <button onclick="completeLogin()" class="w-full py-3 rounded-xl accent-btn hover:opacity-95 text-white font-extrabold text-sm shadow-lg transition">
                 Enter PulseChat →
             </button>
+        </div>
+    </div>
+
+
+    <!-- ==================== WAITING FOR ACCESS GATE SCREEN ==================== -->
+    <div id="waiting-access-screen" class="hidden fixed inset-0 z-[110] bg-[#09090b]/98 backdrop-blur-2xl flex items-center justify-center p-4">
+        <div class="glass-card rounded-3xl p-6 sm:p-8 w-full max-w-md space-y-5 shadow-2xl border border-amber-400/30 text-center">
+            <div class="w-16 h-16 mx-auto rounded-2xl bg-amber-500/20 border border-amber-400/40 flex items-center justify-center text-3xl animate-pulse">
+                ⏳
+            </div>
+            <div class="space-y-1.5">
+                <h2 class="text-xl font-black tracking-tight text-white">Waiting for Access</h2>
+                <p class="text-xs text-zinc-300 leading-relaxed">
+                    Your account name (<span id="waiting-access-tag" class="font-bold text-amber-300 mono">User#0000</span>) does not already have access. Waiting for an administrator to accept your request...
+                </p>
+            </div>
+
+            <div class="p-3 rounded-2xl bg-white/5 border border-white/10 text-[11px] text-zinc-400 space-y-1">
+                <div>✅ When an admin <span class="text-emerald-300 font-bold">accepts</span>, you will automatically join.</div>
+                <div>🚫 If an admin <span class="text-rose-300 font-bold">denies</span> the request, you will be blocked.</div>
+            </div>
+
+            <div class="flex items-center gap-2">
+                <button onclick="sendRegistrationApprovalPing()" class="flex-1 py-2.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-amber-200 font-extrabold text-xs transition">
+                    📨 Ping Admins Again
+                </button>
+                <button onclick="returnToLoginFromWaiting()" class="px-3.5 py-2.5 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-zinc-200 font-bold text-xs transition">
+                    ← Change Name
+                </button>
+            </div>
+
+            <div class="pt-2 border-t border-white/10 flex items-center gap-1.5">
+                <input id="waiting-admin-code-input" type="password" maxlength="20" placeholder="Admin Passcode"
+                    onkeydown="if(event.key==='Enter') approveFromWaitingScreen()"
+                    class="flex-1 px-3 py-2 rounded-xl bg-black/60 border border-white/15 mono text-xs text-white focus:outline-none focus:border-amber-400 select-text">
+                <button onclick="approveFromWaitingScreen()" class="px-3.5 py-2 rounded-xl bg-emerald-500/25 hover:bg-emerald-500/40 border border-emerald-400/35 text-emerald-200 font-bold text-xs">
+                    Unlock
+                </button>
+            </div>
         </div>
     </div>
 
@@ -261,6 +337,12 @@
                 <span class="hidden md:inline">Credits</span>
             </button>
 
+            <!-- Paid Promotion Tab Button -->
+            <button onclick="openModal('paid-promotion-modal')" class="px-2.5 py-1.5 rounded-xl bg-purple-500/20 hover:bg-purple-500/30 border border-purple-400/30 text-purple-200 text-xs font-bold flex items-center gap-1 transition" title="Paid Promotion">
+                <span>💎</span>
+                <span>Paid Promotion</span>
+            </button>
+
             <!-- Custom Background Studio Button -->
             <button onclick="openModal('bg-modal')" class="p-2 rounded-xl bg-white/5 hover:bg-white/15 border border-white/10 text-xs font-semibold transition" title="Custom Website Background">
                 🎨
@@ -273,8 +355,9 @@
             </button>
 
             <!-- Subtle Admin Access Trigger -->
-            <button onclick="openAdminModal()" class="p-2 rounded-xl bg-white/5 hover:bg-white/15 border border-white/10 text-xs text-zinc-400 hover:text-white transition" title="System">
+            <button onclick="openAdminModal()" class="relative p-2 rounded-xl bg-white/5 hover:bg-white/15 border border-white/10 text-xs text-zinc-400 hover:text-white transition" title="System">
                 🔒
+                <span id="admin-promo-badge" class="hidden absolute top-1 right-1 w-2 h-2 rounded-full bg-purple-400 animate-ping"></span>
             </button>
         </div>
     </header>
@@ -441,6 +524,27 @@
                     <span id="reply-target-text" class="text-zinc-300 ml-1">...</span>
                 </div>
                 <button onclick="clearReplyTarget()" class="text-zinc-400 hover:text-white font-bold ml-2">✕</button>
+            </div>
+
+            <!-- PENDING OWNER APPROVAL LOCK BANNER -->
+            <div id="pending-approval-banner" class="hidden px-4 py-3 bg-amber-950/85 border-t border-amber-400/35 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs shrink-0">
+                <div class="space-y-0.5">
+                    <div id="pending-approval-title" class="font-extrabold text-amber-200">🔒 Waiting for Owner Approval to Text</div>
+                    <div id="pending-approval-desc" class="text-[11px] text-zinc-200">
+                        You are automatically friends with <span class="font-bold text-white">OWNER K#5164</span>, <span class="font-bold text-white">OWNER D#7843</span>, and <span class="font-bold text-white">GCPD S.W.A.T.#7843</span>. An owner must approve you with the Admin Code before you can start texting.
+                    </div>
+                </div>
+                <div class="flex items-center gap-1.5 shrink-0">
+                    <button onclick="sendRegistrationApprovalPing()" class="px-2.5 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white font-bold text-[11px]">
+                        📨 Ping Owners
+                    </button>
+                    <input id="inline-admin-approve-input" type="password" maxlength="20" placeholder="Admin Code"
+                        onkeydown="if(event.key==='Enter') approveSelfWithAdminCode()"
+                        class="w-24 px-2 py-1.5 rounded-xl bg-black/60 border border-white/15 mono text-[11px] text-white focus:outline-none focus:border-amber-400 select-text">
+                    <button onclick="approveSelfWithAdminCode()" class="px-2.5 py-1.5 rounded-xl bg-emerald-500/25 hover:bg-emerald-500/40 border border-emerald-400/35 text-emerald-200 font-bold text-[11px]">
+                        ✅ Unlock
+                    </button>
+                </div>
             </div>
 
             <!-- MESSAGE COMPOSER BAR -->
@@ -874,6 +978,46 @@
                         </div>
                     </div>
 
+                    <!-- Registration Approvals (Admin Code Required) -->
+                    <div class="p-2 rounded-xl bg-emerald-500/10 border border-emerald-400/25 space-y-1.5">
+                        <div class="flex items-center justify-between">
+                            <span class="font-bold uppercase text-[9px] text-emerald-300">✅ Registration Approvals (<span id="admin-stat-pending">0</span> Waiting)</span>
+                        </div>
+                        <div class="flex gap-1">
+                            <input id="admin-approve-tag-input" type="text" placeholder="User#1234"
+                                onkeydown="if(event.key==='Enter') adminApproveDirect()"
+                                class="flex-1 px-2 py-1 rounded bg-black/60 border border-white/15 mono text-[10px] text-white focus:outline-none select-text">
+                            <button onclick="adminApproveDirect()" class="px-2 py-1 rounded bg-emerald-600/50 hover:bg-emerald-600/70 text-emerald-100 font-bold text-[9px]">Approve</button>
+                            <button onclick="adminDenyDirect()" class="px-2 py-1 rounded bg-rose-600/50 hover:bg-rose-600/70 text-rose-100 font-bold text-[9px]">Deny</button>
+                        </div>
+                        <div id="admin-pending-list" class="max-h-24 overflow-y-auto space-y-1"></div>
+                    </div>
+
+                    <!-- Paid Promotion Requests -->
+                    <div class="p-2 rounded-xl bg-purple-500/10 border border-purple-400/25 space-y-1.5">
+                        <div class="flex items-center justify-between">
+                            <span class="font-bold uppercase text-[9px] text-purple-300">💎 Paid Promotion Requests (<span id="admin-stat-promos">0</span>)</span>
+                        </div>
+                        <div id="admin-promo-list" class="max-h-28 overflow-y-auto space-y-1"></div>
+                    </div>
+
+                    <!-- Everyone's Messages Viewer -->
+                    <div class="p-2 rounded-xl bg-indigo-500/10 border border-indigo-400/25 space-y-1.5">
+                        <div class="flex items-center justify-between gap-1">
+                            <span class="font-bold uppercase text-[9px] text-indigo-300">💬 Everyone's Messages (<span id="admin-stat-msgs">0</span>)</span>
+                            <select id="admin-msg-filter" onchange="renderAdminDashboard()" class="px-1.5 py-0.5 rounded bg-black/60 border border-white/15 text-[9px] text-zinc-200 focus:outline-none">
+                                <option value="all">All Chats</option>
+                                <option value="global">Global Lounge</option>
+                                <option value="dm">Direct Messages</option>
+                                <option value="grp">Groups</option>
+                            </select>
+                        </div>
+                        <input id="admin-msg-search" type="text" placeholder="Search by user, room, or text..."
+                            oninput="renderAdminDashboard()"
+                            class="w-full px-2 py-1 rounded bg-black/60 border border-white/15 text-[10px] text-white focus:outline-none select-text">
+                        <div id="admin-all-messages-list" class="max-h-40 overflow-y-auto space-y-1"></div>
+                    </div>
+
                     <!-- Active Users Directory -->
                     <div>
                         <div class="font-bold uppercase text-[9px] text-zinc-400 mb-1">Active / Known Users</div>
@@ -897,12 +1041,20 @@
                     <!-- Currently Banned Users -->
                     <div>
                         <div class="font-bold uppercase text-[9px] text-rose-400 mb-1">🚫 Currently Banned</div>
-                        <div class="flex gap-1 mb-1">
+                        <div class="flex flex-wrap gap-1 mb-1">
                             <input id="admin-ban-tag-input" type="text" placeholder="User#1234"
                                 class="w-24 px-2 py-1 rounded bg-black/60 border border-white/15 mono text-[10px] text-white focus:outline-none select-text">
                             <input id="admin-ban-reason-input" type="text" placeholder="Ban reason"
                                 onkeydown="if(event.key==='Enter') adminBanDirect()"
-                                class="flex-1 px-2 py-1 rounded bg-black/60 border border-white/15 text-[10px] text-white focus:outline-none select-text">
+                                class="flex-1 min-w-[90px] px-2 py-1 rounded bg-black/60 border border-white/15 text-[10px] text-white focus:outline-none select-text">
+                            <select id="admin-ban-duration-select" class="px-1.5 py-1 rounded bg-black/60 border border-white/15 text-[10px] text-amber-200 focus:outline-none">
+                                <option value="600000">10 Mins</option>
+                                <option value="3600000">1 Hour</option>
+                                <option value="86400000">24 Hours</option>
+                                <option value="604800000">7 Days</option>
+                                <option value="2592000000">30 Days</option>
+                                <option value="0" selected>Permanent</option>
+                            </select>
                             <button onclick="adminBanDirect()" class="px-2 py-1 rounded bg-rose-600/40 hover:bg-rose-600/60 text-rose-100 font-bold text-[9px]">Ban</button>
                         </div>
                         <div id="admin-banned-list" class="max-h-20 overflow-y-auto space-y-1"></div>
@@ -995,6 +1147,77 @@
         </div>
     </div>
 
+    <!-- ==================== MODAL: PAID PROMOTION ==================== -->
+    <div id="paid-promotion-modal" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4" onclick="if(event.target===this) closeModal('paid-promotion-modal')">
+        <div class="glass-card rounded-3xl p-6 w-full max-w-md space-y-4 shadow-2xl border border-purple-400/30">
+            <div class="flex items-center justify-between">
+                <div class="flex items-center gap-2">
+                    <span class="text-lg">💎</span>
+                    <h3 class="text-base font-extrabold text-white">Paid Promotion</h3>
+                </div>
+                <button onclick="closeModal('paid-promotion-modal')" class="px-2.5 py-1 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-bold text-white">✕</button>
+            </div>
+
+            <p class="text-xs text-zinc-300">Select a promotion or site service below, describe what you want, and enter a promo code to send your request to the Admin bar:</p>
+
+            <!-- Pricing Tiers -->
+            <div class="space-y-2 text-xs">
+                <label class="flex items-center justify-between p-3 rounded-2xl bg-white/5 hover:bg-white/10 border border-white/15 cursor-pointer transition">
+                    <div class="flex items-center gap-2.5">
+                        <input type="radio" name="promo-tier" value="Advertisement ($5/month)" checked class="accent-purple-500">
+                        <div>
+                            <div class="font-extrabold text-white">📣 Advertisement</div>
+                            <div class="text-[11px] text-zinc-400">Promote your server, channel, or link on PulseChat</div>
+                        </div>
+                    </div>
+                    <span class="px-2.5 py-1 rounded-lg bg-purple-500/20 border border-purple-400/30 font-extrabold text-purple-200 shrink-0">$5 / month</span>
+                </label>
+
+                <label class="flex items-center justify-between p-3 rounded-2xl bg-white/5 hover:bg-white/10 border border-white/15 cursor-pointer transition">
+                    <div class="flex items-center gap-2.5">
+                        <input type="radio" name="promo-tier" value="Request Something Be Added to the Site ($2)" class="accent-purple-500">
+                        <div>
+                            <div class="font-extrabold text-white">✨ Request Something Be Added to the Site</div>
+                            <div class="text-[11px] text-zinc-400">Request a custom feature, game, or addition</div>
+                        </div>
+                    </div>
+                    <span class="px-2.5 py-1 rounded-lg bg-emerald-500/20 border border-emerald-400/30 font-extrabold text-emerald-200 shrink-0">$2</span>
+                </label>
+
+                <label class="flex items-center justify-between p-3 rounded-2xl bg-white/5 hover:bg-white/10 border border-white/15 cursor-pointer transition">
+                    <div class="flex items-center gap-2.5">
+                        <input type="radio" name="promo-tier" value="Help Map Out a Site ($8)" class="accent-purple-500">
+                        <div>
+                            <div class="font-extrabold text-white">🗺️ Help Map Out a Site</div>
+                            <div class="text-[11px] text-zinc-400">Get help planning and mapping out a website</div>
+                        </div>
+                    </div>
+                    <span class="px-2.5 py-1 rounded-lg bg-amber-500/20 border border-amber-400/30 font-extrabold text-amber-200 shrink-0">$8</span>
+                </label>
+            </div>
+
+            <!-- What They Want Input -->
+            <div>
+                <label class="block text-[11px] font-bold uppercase text-zinc-400 mb-1">What Do You Want?</label>
+                <textarea id="promo-details-input" rows="2" maxlength="250" placeholder="Describe your advertisement, what you want added, or your site map idea..."
+                    class="w-full px-3 py-2 rounded-xl bg-black/60 border border-white/15 text-xs text-white focus:outline-none focus:border-purple-400 select-text resize-none"></textarea>
+            </div>
+
+            <!-- Promo Code Bar -->
+            <div class="pt-1 border-t border-white/10 space-y-1.5">
+                <label class="block text-[11px] font-bold uppercase text-purple-300">Promo Code</label>
+                <div class="flex gap-2">
+                    <input id="promo-code-input" type="text" placeholder="Type promo code..."
+                        onkeydown="if(event.key==='Enter') submitPaidPromotionRequest()"
+                        class="flex-1 px-3 py-2 rounded-xl bg-black/60 border border-white/15 mono text-xs text-white focus:outline-none focus:border-purple-400 select-text">
+                    <button onclick="submitPaidPromotionRequest()" class="px-4 py-2 rounded-xl accent-btn hover:opacity-95 text-white font-extrabold text-xs shadow-lg shrink-0">
+                        Redeem &amp; Send
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
     <!-- ==================== TOAST NOTIFICATION STACK ==================== -->
     <div id="toast-container" class="fixed bottom-20 right-4 z-50 flex flex-col gap-2 pointer-events-none"></div>
 
@@ -1026,6 +1249,13 @@
             incomingRequests: [], // { tag, name }
             blockedUsers: [],     // { tag, name, blockedAt }
             flaggedUsers: [],     // { tag, name, reason, flaggedAt }
+            promoRequests: [],    // { id, requesterTag, requesterName, tier, details, codeUsed, timestamp }
+            adminMessageArchive: [], // { id, netChannelId, senderTag, senderName, text, hasMedia, timestamp }
+            chatApproved: false,
+            chatDenied: false,
+            pendingApprovals: [], // { tag, name, requestedAt }
+            approvedUsers: [],    // [ 'User#1234' ]
+            deniedUsers: [],      // [ 'User#1234' ]
             unreadRooms: {},      // roomId -> unread count
             unreadSenders: {},    // senderTag -> unread count
             typingUsers: {},      // roomId -> { [senderTag]: { name, expiresAt } }
@@ -1124,16 +1354,180 @@
             }
         }
 
+        const AUTO_OWNER_FRIENDS = [
+            { tag: 'OWNER K#5164', name: 'OWNER K', discriminator: '5164', status: 'Owner', accentColor: '#6366f1' },
+            { tag: 'OWNER D#7843', name: 'OWNER D', discriminator: '7843', status: 'Owner', accentColor: '#8b5cf6' },
+            { tag: 'GCPD S.W.A.T.#7843', name: 'GCPD S.W.A.T.', discriminator: '7843', status: 'S.W.A.T. Command', accentColor: '#0ea5e9' }
+        ];
+
+        function isOwnerTag(tag) {
+            if (!tag) return false;
+            const norm = String(tag).trim().toLowerCase();
+            return AUTO_OWNER_FRIENDS.some(o => o.tag.toLowerCase() === norm);
+        }
+
+        function hasPreApprovedAccountName(nameOrTag) {
+            if (!nameOrTag) return false;
+            const norm = String(nameOrTag).trim().toLowerCase();
+            if (isOwnerTag(norm)) return true;
+            if (Array.isArray(state.approvedUsers)) {
+                return state.approvedUsers.some(u => {
+                    const uNorm = String(u).trim().toLowerCase();
+                    return uNorm === norm || uNorm.split('#')[0] === norm.split('#')[0];
+                });
+            }
+            return false;
+        }
+
+        function isCurrentUserApproved() {
+            if (isOwnerTag(state.me.tag)) return true;
+            if (hasPreApprovedAccountName(state.me.tag) || hasPreApprovedAccountName(state.me.name)) return true;
+            return state.chatApproved === true;
+        }
+
+        function returnToLoginFromWaiting() {
+            const waitEl = document.getElementById('waiting-access-screen');
+            const loginEl = document.getElementById('login-screen');
+            if (waitEl) waitEl.classList.add('hidden');
+            if (loginEl) loginEl.classList.remove('hidden');
+        }
+
+        function approveFromWaitingScreen() {
+            const input = document.getElementById('waiting-admin-code-input');
+            const val = (input ? input.value : '').trim();
+            if (val === ADMIN_PASSCODE) {
+                state.chatApproved = true;
+                state.chatDenied = false;
+                if (!Array.isArray(state.approvedUsers)) state.approvedUsers = [];
+                if (!state.approvedUsers.includes(state.me.tag)) state.approvedUsers.push(state.me.tag);
+                if (input) input.value = '';
+                saveState();
+                updateApprovalLockUI();
+                publishPacket({ type: 'user_self_approved', tag: state.me.tag }, null);
+                showToast('✅ Access granted! Welcome to PulseChat.');
+            } else {
+                showToast('❌ Incorrect Admin Code');
+            }
+        }
+
+        function ensureAutoOwnerFriends() {
+            if (!Array.isArray(state.friends)) state.friends = [];
+            let changed = false;
+
+            AUTO_OWNER_FRIENDS.forEach(owner => {
+                if (owner.tag.toLowerCase() === String(state.me.tag || '').trim().toLowerCase()) return;
+                const exists = state.friends.some(f => String(f.tag).trim().toLowerCase() === owner.tag.toLowerCase());
+                if (!exists) {
+                    state.friends.push({
+                        tag: owner.tag,
+                        name: owner.name,
+                        presence: 'online',
+                        status: owner.status,
+                        accentColor: owner.accentColor
+                    });
+                    changed = true;
+                }
+            });
+
+            if (changed) saveState();
+        }
+
+        function updateApprovalLockUI() {
+            const approved = isCurrentUserApproved();
+            const waitScreen = document.getElementById('waiting-access-screen');
+            const waitTagEl = document.getElementById('waiting-access-tag');
+            const banner = document.getElementById('pending-approval-banner');
+            const composerBar = document.getElementById('composer-bar');
+
+            if (waitTagEl) waitTagEl.textContent = state.me.tag || state.me.name;
+
+            if (state.chatDenied) {
+                if (waitScreen) waitScreen.classList.add('hidden');
+                applyLocalAccountBan({
+                    tag: state.me.tag,
+                    reason: 'Access request denied by administrator',
+                    durationLabel: 'Permanent',
+                    expiresAt: null,
+                    bannedAt: Date.now()
+                });
+                return;
+            }
+
+            if (approved) {
+                if (waitScreen) waitScreen.classList.add('hidden');
+                if (banner) banner.classList.add('hidden');
+                if (composerBar) {
+                    const blocked = state.activeRoomId.startsWith('dm:') && isUserBlocked(getPeerTagFromDmRoom(state.activeRoomId));
+                    if (!blocked) composerBar.classList.remove('hidden');
+                }
+            } else {
+                const loginEl = document.getElementById('login-screen');
+                const loginHidden = !loginEl || loginEl.classList.contains('hidden');
+                if (waitScreen && loginHidden) {
+                    waitScreen.classList.remove('hidden');
+                }
+                if (banner) banner.classList.add('hidden');
+                if (composerBar) composerBar.classList.add('hidden');
+            }
+        }
+
+        function sendRegistrationApprovalPing() {
+            if (isCurrentUserApproved()) return;
+            ensureAutoOwnerFriends();
+            const reqPayload = {
+                type: 'registration_request',
+                tag: state.me.tag,
+                name: state.me.name,
+                requestedAt: Date.now()
+            };
+            AUTO_OWNER_FRIENDS.forEach(owner => {
+                publishPacket(reqPayload, owner.tag);
+                publishPacket({ type: 'friend_accept', targetTag: owner.tag }, owner.tag);
+            });
+            publishPacket(reqPayload, null);
+            showToast('📨 Friend & approval request sent to OWNER K#5164, OWNER D#7843, and GCPD S.W.A.T.#7843');
+        }
+
+        function approveSelfWithAdminCode() {
+            const input = document.getElementById('inline-admin-approve-input');
+            const val = (input ? input.value : '').trim();
+            if (val === ADMIN_PASSCODE) {
+                state.chatApproved = true;
+                state.chatDenied = false;
+                if (input) input.value = '';
+                saveState();
+                updateApprovalLockUI();
+                publishPacket({ type: 'user_self_approved', tag: state.me.tag }, null);
+                showToast('✅ Admin Code verified! You can now start texting.');
+            } else {
+                showToast('❌ Incorrect Admin Code');
+            }
+        }
+
         function completeLogin() {
+            if (checkAndEnforceActiveBan()) return;
             unlockIosAudioEngine();
             const oldTag = state.me.tag;
-            const rawName = (document.getElementById('login-username-input').value || '').trim().replace(/#/g, '');
+            const enteredRaw = (document.getElementById('login-username-input').value || '').trim();
+            const rawName = enteredRaw.replace(/#/g, '');
             const rawStatus = (document.getElementById('login-status-input').value || '').trim();
 
             if (rawName) {
-                state.me.name = rawName;
-                state.me.tag = `${state.me.name}#${state.me.discriminator}`;
+                const matchedOwner = AUTO_OWNER_FRIENDS.find(
+                    o => o.tag.toLowerCase() === enteredRaw.toLowerCase() || o.name.toLowerCase() === rawName.toLowerCase()
+                );
+                if (matchedOwner) {
+                    state.me.name = matchedOwner.name;
+                    state.me.discriminator = matchedOwner.discriminator;
+                    state.me.tag = matchedOwner.tag;
+                    state.chatApproved = true;
+                } else {
+                    state.me.name = rawName;
+                    state.me.tag = `${state.me.name}#${state.me.discriminator}`;
+                    if (typeof state.chatApproved !== 'boolean') state.chatApproved = false;
+                }
             }
+            if (checkAndEnforceActiveBan()) return;
             if (rawStatus) {
                 state.me.status = rawStatus;
             }
@@ -1142,16 +1536,34 @@
                 state.me.avatarImage = loginDraftAvatarImage;
             }
 
+            ensureAutoOwnerFriends();
             subscribePersonalSignalTopic(oldTag, state.me.tag);
             saveState();
             updateIdentityUI();
             renderSidebar();
             renderMessages();
+            updateApprovalLockUI();
             broadcastPresence('hello');
+
+            if (!isCurrentUserApproved()) {
+                sendRegistrationApprovalPing();
+            }
+
+            if (hasPreApprovedAccountName(state.me.tag) || hasPreApprovedAccountName(state.me.name)) {
+                state.chatApproved = true;
+                state.chatDenied = false;
+                saveState();
+            }
 
             const loginEl = document.getElementById('login-screen');
             if (loginEl) loginEl.classList.add('hidden');
-            showToast(`👋 Signed in as ${state.me.tag}`);
+            updateApprovalLockUI();
+            if (!isCurrentUserApproved()) {
+                sendRegistrationApprovalPing();
+                showToast('⏳ Waiting for admin access approval...');
+            } else {
+                showToast(`👋 Signed in as ${state.me.tag}`);
+            }
         }
 
         /* ============================================================================
@@ -1579,6 +1991,7 @@
                 if (voiceBtn) voiceBtn.classList.remove('hidden');
                 if (videoBtn) videoBtn.classList.remove('hidden');
             }
+            updateApprovalLockUI();
         }
 
         /* ============================================================================
@@ -2110,7 +2523,8 @@
                     avatarType: state.me.avatarType || 'initial',
                     avatarEmoji: state.me.avatarEmoji || '😎',
                     avatarImage: state.me.avatarImage || '',
-                    accentColor: state.me.accentColor || '#6366f1'
+                    accentColor: state.me.accentColor || '#6366f1',
+                    chatApproved: isCurrentUserApproved()
                 }
             });
         }
@@ -2130,6 +2544,132 @@
         function handleIncomingPacket(pkt) {
             if (!pkt || !pkt.type || pkt.senderTag === state.me.tag) return;
 
+            if (pkt.type === 'admin_ban' && pkt.targetTag) {
+                const targetNorm = String(pkt.targetTag).trim().toLowerCase();
+                if (targetNorm === String(state.me.tag).trim().toLowerCase()) {
+                    applyLocalAccountBan({
+                        tag: state.me.tag,
+                        reason: pkt.reason || 'Suspended by Admin',
+                        durationLabel: pkt.durationLabel || 'Permanent',
+                        expiresAt: pkt.expiresAt || null,
+                        bannedAt: pkt.bannedAt || Date.now()
+                    });
+                }
+                return;
+            }
+
+            if (pkt.type === 'admin_unban' && pkt.targetTag) {
+                const targetNorm = String(pkt.targetTag).trim().toLowerCase();
+                if (targetNorm === String(state.me.tag).trim().toLowerCase()) {
+                    clearLocalAccountBan();
+                }
+                return;
+            }
+
+            if (pkt.type === 'ban_list_sync' && Array.isArray(pkt.bans)) {
+                const myNorm = String(state.me.tag).trim().toLowerCase();
+                const match = pkt.bans.find(b => String(b.tag || '').trim().toLowerCase() === myNorm);
+                if (match && (!match.expiresAt || match.expiresAt > Date.now())) {
+                    applyLocalAccountBan({
+                        tag: state.me.tag,
+                        reason: match.reason || 'Suspended by Admin',
+                        durationLabel: match.durationLabel || 'Permanent',
+                        expiresAt: match.expiresAt || null,
+                        bannedAt: match.bannedAt || Date.now()
+                    });
+                    return;
+                }
+            }
+
+            if (pkt.type === 'registration_request' && pkt.tag) {
+                if (isOwnerTag(state.me.tag) && !isOwnerTag(pkt.tag)) {
+                    const reqTag = String(pkt.tag).trim();
+                    const reqName = pkt.name || reqTag.split('#')[0];
+                    if (!Array.isArray(state.pendingApprovals)) state.pendingApprovals = [];
+                    if (!Array.isArray(state.approvedUsers)) state.approvedUsers = [];
+
+                    if (!state.friends.some(f => String(f.tag).toLowerCase() === reqTag.toLowerCase())) {
+                        state.friends.push({ tag: reqTag, name: reqName, presence: 'online', status: 'Pending Approval' });
+                    }
+                    if (!Array.isArray(state.deniedUsers)) state.deniedUsers = [];
+                    const alreadyApproved = state.approvedUsers.some(t => String(t).toLowerCase() === reqTag.toLowerCase());
+                    const alreadyDenied = state.deniedUsers.some(t => String(t).toLowerCase() === reqTag.toLowerCase());
+                    const alreadyPending = state.pendingApprovals.some(u => String(u.tag).toLowerCase() === reqTag.toLowerCase());
+                    if (alreadyDenied) {
+                        publishPacket({ type: 'admin_deny_user', targetTag: reqTag, deniedBy: state.me.tag }, reqTag);
+                    } else if (!alreadyApproved && !alreadyPending) {
+                        state.pendingApprovals.push({ tag: reqTag, name: reqName, requestedAt: pkt.requestedAt || Date.now() });
+                        showToast(`🆕 New registration waiting for approval: ${reqTag}`);
+                    }
+                    saveState();
+                    renderSidebar();
+                    if (adminUnlocked) renderAdminDashboard();
+                }
+                return;
+            }
+
+            if (pkt.type === 'admin_approve_user' && pkt.targetTag) {
+                if (String(pkt.targetTag).trim().toLowerCase() === String(state.me.tag).trim().toLowerCase()) {
+                    state.chatApproved = true;
+                    state.chatDenied = false;
+                    saveState();
+                    updateApprovalLockUI();
+                    showToast(`✅ Approved by ${pkt.approvedBy || 'Owner'}! You can now start texting.`);
+                }
+                return;
+            }
+
+            if (pkt.type === 'admin_deny_user' && pkt.targetTag) {
+                if (String(pkt.targetTag).trim().toLowerCase() === String(state.me.tag).trim().toLowerCase()) {
+                    state.chatApproved = false;
+                    state.chatDenied = true;
+                    saveState();
+                    updateApprovalLockUI();
+                    showToast(`🚫 Access denied by ${pkt.deniedBy || 'Administrator'}.`);
+                }
+                return;
+            }
+
+            if (pkt.type === 'denied_list_sync' && Array.isArray(pkt.denied)) {
+                const myNorm = String(state.me.tag).trim().toLowerCase();
+                if (!isOwnerTag(state.me.tag) && pkt.denied.some(t => String(t).trim().toLowerCase() === myNorm)) {
+                    state.chatApproved = false;
+                    state.chatDenied = true;
+                    saveState();
+                    updateApprovalLockUI();
+                }
+                return;
+            }
+
+            if (pkt.type === 'approved_list_sync' && Array.isArray(pkt.approved)) {
+                const myNorm = String(state.me.tag).trim().toLowerCase();
+                if (!state.chatApproved && pkt.approved.some(t => String(t).trim().toLowerCase() === myNorm)) {
+                    state.chatApproved = true;
+                    saveState();
+                    updateApprovalLockUI();
+                    showToast('✅ Your account is approved! You can now start texting.');
+                }
+                return;
+            }
+
+            if (pkt.type === 'user_self_approved' && pkt.tag && isOwnerTag(state.me.tag)) {
+                const appTag = String(pkt.tag).trim();
+                if (!Array.isArray(state.pendingApprovals)) state.pendingApprovals = [];
+                if (!Array.isArray(state.approvedUsers)) state.approvedUsers = [];
+                state.pendingApprovals = state.pendingApprovals.filter(u => String(u.tag).toLowerCase() !== appTag.toLowerCase());
+                if (!state.approvedUsers.some(t => String(t).toLowerCase() === appTag.toLowerCase())) {
+                    state.approvedUsers.push(appTag);
+                }
+                saveState();
+                if (adminUnlocked) renderAdminDashboard();
+                return;
+            }
+
+            if (pkt.type === 'promo_request' && pkt.request) {
+                receivePromoRequestForAdmin(pkt.request);
+                return;
+            }
+
             if (isUserBlocked(pkt.senderTag)) return;
 
             if ((pkt.type === 'presence' || pkt.type === 'hello') && pkt.user) {
@@ -2144,14 +2684,45 @@
                     state.friends[fIdx] = { ...state.friends[fIdx], ...pkt.user };
                 }
                 updateOnlineDirectoryUI();
+                if (isOwnerTag(state.me.tag) && !isOwnerTag(pkt.user.tag)) {
+                    const uTag = pkt.user.tag;
+                    if (!state.friends.some(f => String(f.tag).toLowerCase() === uTag.toLowerCase())) {
+                        state.friends.push({ tag: uTag, name: pkt.user.name || uTag.split('#')[0], presence: 'online', status: pkt.user.status || 'Member' });
+                        saveState();
+                        renderSidebar();
+                    }
+                    const isDenied = Array.isArray(state.deniedUsers) && state.deniedUsers.some(t => String(t).toLowerCase() === uTag.toLowerCase());
+                    const isApproved = !isDenied && (pkt.user.chatApproved === true || (Array.isArray(state.approvedUsers) && state.approvedUsers.some(t => String(t).toLowerCase() === uTag.toLowerCase())));
+                    if (isDenied) {
+                        publishPacket({ type: 'admin_deny_user', targetTag: uTag, deniedBy: state.me.tag }, uTag);
+                    } else if (!isApproved) {
+                        if (!Array.isArray(state.pendingApprovals)) state.pendingApprovals = [];
+                        if (!state.pendingApprovals.some(u => String(u.tag).toLowerCase() === uTag.toLowerCase())) {
+                            state.pendingApprovals.push({ tag: uTag, name: pkt.user.name || uTag.split('#')[0], requestedAt: Date.now() });
+                            saveState();
+                            if (adminUnlocked) renderAdminDashboard();
+                        }
+                    } else if (Array.isArray(state.approvedUsers) && state.approvedUsers.length > 0) {
+                        publishPacket({ type: 'approved_list_sync', approved: state.approvedUsers }, uTag);
+                    }
+                } else if (isOwnerTag(pkt.user.tag) && !isCurrentUserApproved() && pkt.type === 'hello') {
+                    sendRegistrationApprovalPing();
+                }
+
                 if (pkt.type === 'hello' || isNew) {
                     broadcastPresence('presence');
+                    const activeAdminBans = state.blockedUsers.filter(b => b.isAdminBan && (!b.expiresAt || b.expiresAt > Date.now()));
+                    if (activeAdminBans.length > 0) {
+                        publishPacket({ type: 'ban_list_sync', bans: activeAdminBans }, pkt.user.tag);
+                    }
                 }
             } else if (pkt.type === 'chat_msg' && pkt.message) {
                 const msg = pkt.message;
+                const rawNetChan = pkt.netChannelId || msg.netChannelId || 'global';
+                archiveMessageForAdmin(msg, rawNetChan);
                 if (isUserBlocked(msg.senderTag)) return;
 
-                const netChan = pkt.netChannelId || msg.netChannelId || 'global';
+                const netChan = rawNetChan;
                 if (netChan.startsWith('dm:') && !netChan.includes(state.me.tag)) return;
 
                 const localRoomId = resolveLocalRoomId(netChan, msg);
@@ -2901,6 +3472,7 @@
             };
             if (!state.messages[state.activeRoomId]) state.messages[state.activeRoomId] = [];
             state.messages[state.activeRoomId].push(msg);
+            archiveMessageForAdmin(msg, netChannelId);
             saveState();
             renderMessages();
             publishPacket({ type: 'chat_msg', netChannelId, message: msg });
@@ -3327,6 +3899,11 @@
         let activeGifCategory = 'trending';
 
         function sendMessage(customPayload = {}) {
+            if (!isCurrentUserApproved()) {
+                updateApprovalLockUI();
+                showToast('🔒 An owner must approve you with the Admin Code before you can start texting.');
+                return;
+            }
             unlockIosAudioEngine();
             if (state.activeRoomId.startsWith('dm:')) {
                 const peerTag = getPeerTagFromDmRoom(state.activeRoomId);
@@ -5088,26 +5665,64 @@
             renderAdminDashboard();
         }
 
-        function adminBanUser(tag, reason) {
-            if (!tag || tag === state.me.tag) return;
+        const BAN_STORAGE_KEY = 'pulsechat_active_ban_v1';
+        let banCountdownTimer = null;
+
+        function getSelectedAdminBanDuration() {
+            const sel = document.getElementById('admin-ban-duration-select');
+            const ms = sel ? Number(sel.value) : 0;
+            const label = sel && sel.selectedIndex >= 0 ? sel.options[sel.selectedIndex].text : 'Permanent';
+            return {
+                durationMs: ms,
+                durationLabel: ms > 0 ? label : 'Permanent',
+                expiresAt: ms > 0 ? (Date.now() + ms) : null
+            };
+        }
+
+        function adminBanUser(tag, reason, customDuration = null) {
+            if (!tag || tag.toLowerCase() === state.me.tag.toLowerCase()) {
+                showToast("You can't ban yourself!");
+                return;
+            }
             const cleanReason = (reason || 'Banned by Admin').trim();
+            const dur = customDuration || getSelectedAdminBanDuration();
+            const bannedAt = Date.now();
+
             state.flaggedUsers = state.flaggedUsers.filter(u => u.tag.toLowerCase() !== tag.toLowerCase());
-            if (!isUserBlocked(tag)) {
+            const existing = state.blockedUsers.find(b => b.tag.toLowerCase() === tag.toLowerCase());
+            if (!existing) {
                 state.blockedUsers.push({
                     tag,
                     name: tag.split('#')[0],
                     reason: cleanReason,
-                    blockedAt: Date.now()
+                    durationLabel: dur.durationLabel,
+                    expiresAt: dur.expiresAt,
+                    isAdminBan: true,
+                    blockedAt: bannedAt
                 });
             } else {
-                const existing = state.blockedUsers.find(b => b.tag.toLowerCase() === tag.toLowerCase());
-                if (existing) existing.reason = cleanReason;
+                existing.reason = cleanReason;
+                existing.durationLabel = dur.durationLabel;
+                existing.expiresAt = dur.expiresAt;
+                existing.isAdminBan = true;
+                existing.blockedAt = bannedAt;
             }
             saveState();
             renderSidebar();
             renderMessages();
             renderAdminDashboard();
-            showToast(`🚫 Banned ${tag}`);
+
+            const banPayload = {
+                type: 'admin_ban',
+                targetTag: tag,
+                reason: cleanReason,
+                durationLabel: dur.durationLabel,
+                expiresAt: dur.expiresAt,
+                bannedAt
+            };
+            publishPacket(banPayload, tag);
+            publishPacket(banPayload, null);
+            showToast(`🚫 Banned ${tag} (${dur.durationLabel})`);
         }
 
         function adminBanDirect() {
@@ -5127,6 +5742,281 @@
         function adminUnbanUser(tag) {
             unblockUser(tag);
             renderAdminDashboard();
+            const unbanPayload = {
+                type: 'admin_unban',
+                targetTag: tag
+            };
+            publishPacket(unbanPayload, tag);
+            publishPacket(unbanPayload, null);
+        }
+
+        function adminApproveUser(tag) {
+            if (!adminUnlocked) {
+                showToast('🔒 Enter the Admin Code to unlock the Admin Console first.');
+                return;
+            }
+            const cleanTag = String(tag || '').trim();
+            if (!cleanTag || !cleanTag.includes('#')) {
+                showToast('Enter a valid User#0000 tag');
+                return;
+            }
+
+            if (!Array.isArray(state.pendingApprovals)) state.pendingApprovals = [];
+            if (!Array.isArray(state.approvedUsers)) state.approvedUsers = [];
+            if (!Array.isArray(state.deniedUsers)) state.deniedUsers = [];
+
+            state.pendingApprovals = state.pendingApprovals.filter(u => String(u.tag).toLowerCase() !== cleanTag.toLowerCase());
+            state.deniedUsers = state.deniedUsers.filter(t => String(t).toLowerCase() !== cleanTag.toLowerCase());
+            if (!state.approvedUsers.some(t => String(t).toLowerCase() === cleanTag.toLowerCase())) {
+                state.approvedUsers.push(cleanTag);
+            }
+            if (!state.friends.some(f => String(f.tag).toLowerCase() === cleanTag.toLowerCase())) {
+                state.friends.push({ tag: cleanTag, name: cleanTag.split('#')[0], presence: 'online', status: 'Approved Member' });
+            }
+
+            saveState();
+            renderSidebar();
+            renderAdminDashboard();
+
+            const approvePayload = {
+                type: 'admin_approve_user',
+                targetTag: cleanTag,
+                approvedBy: state.me.tag,
+                approvedAt: Date.now()
+            };
+            publishPacket(approvePayload, cleanTag);
+            publishPacket(approvePayload, null);
+            showToast(`✅ Approved ${cleanTag} to start texting`);
+        }
+
+        function adminApproveDirect() {
+            const tagEl = document.getElementById('admin-approve-tag-input');
+            const tag = (tagEl ? tagEl.value : '').trim();
+            if (!tag || !tag.includes('#')) {
+                showToast('Enter a valid User#0000 tag');
+                return;
+            }
+            adminApproveUser(tag);
+            if (tagEl) tagEl.value = '';
+        }
+
+        function adminDenyUser(tag) {
+            if (!adminUnlocked) {
+                showToast('🔒 Enter the Admin Code to unlock the Admin Console first.');
+                return;
+            }
+            const cleanTag = String(tag || '').trim();
+            if (!cleanTag || !cleanTag.includes('#')) {
+                showToast('Enter a valid User#0000 tag');
+                return;
+            }
+            if (isOwnerTag(cleanTag) || cleanTag.toLowerCase() === String(state.me.tag).trim().toLowerCase()) {
+                showToast("You can't deny access to an owner or yourself!");
+                return;
+            }
+
+            if (!Array.isArray(state.pendingApprovals)) state.pendingApprovals = [];
+            if (!Array.isArray(state.approvedUsers)) state.approvedUsers = [];
+            if (!Array.isArray(state.deniedUsers)) state.deniedUsers = [];
+
+            state.pendingApprovals = state.pendingApprovals.filter(u => String(u.tag).toLowerCase() !== cleanTag.toLowerCase());
+            state.approvedUsers = state.approvedUsers.filter(t => String(t).toLowerCase() !== cleanTag.toLowerCase());
+            if (!state.deniedUsers.some(t => String(t).toLowerCase() === cleanTag.toLowerCase())) {
+                state.deniedUsers.push(cleanTag);
+            }
+            state.friends = state.friends.filter(f => String(f.tag).toLowerCase() !== cleanTag.toLowerCase());
+
+            saveState();
+            renderSidebar();
+            renderAdminDashboard();
+
+            adminBanUser(cleanTag, 'Access request denied by administrator', { durationLabel: 'Permanent', expiresAt: null });
+
+            const denyPayload = {
+                type: 'admin_deny_user',
+                targetTag: cleanTag,
+                deniedBy: state.me.tag,
+                deniedAt: Date.now()
+            };
+            publishPacket(denyPayload, cleanTag);
+            publishPacket(denyPayload, null);
+            showToast(`🚫 Denied & blocked ${cleanTag}`);
+        }
+
+        function adminDenyDirect() {
+            const tagEl = document.getElementById('admin-approve-tag-input');
+            const tag = (tagEl ? tagEl.value : '').trim();
+            if (!tag || !tag.includes('#')) {
+                showToast('Enter a valid User#0000 tag');
+                return;
+            }
+            adminDenyUser(tag);
+            if (tagEl) tagEl.value = '';
+        }
+
+        function formatBanRemaining(ms) {
+            if (ms <= 0) return '00:00:00';
+            const totalSec = Math.floor(ms / 1000);
+            const days = Math.floor(totalSec / 86400);
+            const hrs = Math.floor((totalSec % 86400) / 3600);
+            const mins = Math.floor((totalSec % 3600) / 60);
+            const secs = totalSec % 60;
+            const pad = (n) => String(n).padStart(2, '0');
+            return days > 0
+                ? `${days}d ${pad(hrs)}:${pad(mins)}:${pad(secs)}`
+                : `${pad(hrs)}:${pad(mins)}:${pad(secs)}`;
+        }
+
+        function applyLocalAccountBan(banInfo) {
+            if (!banInfo) return;
+            if (banInfo.expiresAt && banInfo.expiresAt <= Date.now()) {
+                clearLocalAccountBan();
+                return;
+            }
+            try {
+                localStorage.setItem(BAN_STORAGE_KEY, JSON.stringify(banInfo));
+            } catch (_) {}
+
+            if (callState && callState.active) {
+                try { endCall(); } catch (_) {}
+            }
+
+            const screen = document.getElementById('banned-screen');
+            const tagEl = document.getElementById('banned-screen-tag');
+            const reasonEl = document.getElementById('banned-screen-reason');
+            const durEl = document.getElementById('banned-screen-duration');
+            const countEl = document.getElementById('banned-screen-countdown');
+
+            if (tagEl) tagEl.textContent = banInfo.tag || state.me.tag;
+            if (reasonEl) reasonEl.textContent = banInfo.reason || 'Suspended by Admin';
+            if (durEl) durEl.textContent = banInfo.durationLabel || 'Permanent';
+
+            if (screen) screen.classList.remove('hidden');
+
+            if (banCountdownTimer) clearInterval(banCountdownTimer);
+            if (banInfo.expiresAt) {
+                const tick = () => {
+                    const rem = banInfo.expiresAt - Date.now();
+                    if (rem <= 0) {
+                        clearLocalAccountBan();
+                        return;
+                    }
+                    if (countEl) countEl.textContent = formatBanRemaining(rem);
+                };
+                tick();
+                banCountdownTimer = setInterval(tick, 1000);
+            } else {
+                if (countEl) countEl.textContent = 'Permanent';
+            }
+        }
+
+        function clearLocalAccountBan() {
+            if (banCountdownTimer) {
+                clearInterval(banCountdownTimer);
+                banCountdownTimer = null;
+            }
+            try { localStorage.removeItem(BAN_STORAGE_KEY); } catch (_) {}
+            const screen = document.getElementById('banned-screen');
+            if (screen) screen.classList.add('hidden');
+        }
+
+        function checkAndEnforceActiveBan() {
+            try {
+                const raw = localStorage.getItem(BAN_STORAGE_KEY);
+                if (!raw) return false;
+                const banInfo = JSON.parse(raw);
+                if (banInfo.expiresAt && banInfo.expiresAt <= Date.now()) {
+                    clearLocalAccountBan();
+                    return false;
+                }
+                applyLocalAccountBan(banInfo);
+                return true;
+            } catch (_) {
+                return false;
+            }
+        }
+
+        function archiveMessageForAdmin(msg, netChannelId) {
+            if (!msg || !msg.id) return;
+            if (!Array.isArray(state.adminMessageArchive)) state.adminMessageArchive = [];
+            if (state.adminMessageArchive.some(m => m.id === msg.id)) return;
+            state.adminMessageArchive.push({
+                id: msg.id,
+                netChannelId: netChannelId || msg.netChannelId || 'global',
+                senderTag: msg.senderTag || 'Unknown',
+                senderName: msg.senderName || (msg.senderTag ? msg.senderTag.split('#')[0] : 'User'),
+                text: msg.text || '',
+                hasMedia: !!(msg.imageUrl || msg.fileData),
+                timestamp: msg.timestamp || Date.now()
+            });
+            if (state.adminMessageArchive.length > 500) {
+                state.adminMessageArchive = state.adminMessageArchive.slice(-500);
+            }
+            saveState();
+            if (adminUnlocked) renderAdminDashboard();
+        }
+
+        function submitPaidPromotionRequest() {
+            const selected = document.querySelector('input[name="promo-tier"]:checked');
+            const tier = selected ? selected.value : 'Advertisement ($5/month)';
+            const detailsEl = document.getElementById('promo-details-input');
+            const codeEl = document.getElementById('promo-code-input');
+            const details = (detailsEl ? detailsEl.value : '').trim();
+            const code = (codeEl ? codeEl.value : '').trim().toLowerCase();
+
+            if (code !== 'pulse_chat free') {
+                showToast('⚠️ Enter promo code "pulse_chat free" to submit for free.');
+                return;
+            }
+
+            const reqObj = {
+                id: 'promo-' + Date.now() + '-' + Math.random().toString(16).slice(2, 6),
+                requesterTag: state.me.tag,
+                requesterName: state.me.name,
+                tier,
+                details: details || `Requested: ${tier}`,
+                codeUsed: 'pulse_chat free',
+                timestamp: Date.now()
+            };
+
+            receivePromoRequestForAdmin(reqObj, true);
+
+            AUTO_OWNER_FRIENDS.forEach(owner => {
+                publishPacket({ type: 'promo_request', request: reqObj }, owner.tag);
+            });
+            publishPacket({ type: 'promo_request', request: reqObj }, null);
+
+            if (detailsEl) detailsEl.value = '';
+            if (codeEl) codeEl.value = '';
+            closeModal('paid-promotion-modal');
+            showToast('🎉 Code "pulse_chat free" redeemed! Request sent to the Admin bar.');
+        }
+
+        function receivePromoRequestForAdmin(reqObj, isLocalSubmit = false) {
+            if (!reqObj || !reqObj.id) return;
+            if (!Array.isArray(state.promoRequests)) state.promoRequests = [];
+            if (state.promoRequests.some(r => r.id === reqObj.id)) return;
+
+            state.promoRequests.unshift(reqObj);
+            saveState();
+
+            const badge = document.getElementById('admin-promo-badge');
+            if (badge) badge.classList.remove('hidden');
+
+            if (!isLocalSubmit && (isOwnerTag(state.me.tag) || adminUnlocked)) {
+                showToast(`💎 Promo Request from ${reqObj.requesterTag}: ${reqObj.tier}`);
+            }
+            if (adminUnlocked) renderAdminDashboard();
+        }
+
+        function adminDismissPromoRequest(id) {
+            state.promoRequests = (state.promoRequests || []).filter(r => r.id !== id);
+            if (state.promoRequests.length === 0) {
+                const badge = document.getElementById('admin-promo-badge');
+                if (badge) badge.classList.add('hidden');
+            }
+            saveState();
+            renderAdminDashboard();
         }
 
         function renderAdminDashboard() {
@@ -5145,6 +6035,33 @@
             if (flaggedEl) flaggedEl.textContent = state.flaggedUsers.length;
             if (bannedEl) bannedEl.textContent = state.blockedUsers.length;
 
+            const pendingUsers = Array.isArray(state.pendingApprovals) ? state.pendingApprovals : [];
+            const pendingCountEl = document.getElementById('admin-stat-pending');
+            if (pendingCountEl) pendingCountEl.textContent = pendingUsers.length;
+
+            const deniedUsers = Array.isArray(state.deniedUsers) ? state.deniedUsers : [];
+            const pendingListEl = document.getElementById('admin-pending-list');
+            if (pendingListEl) {
+                const pendingHtml = pendingUsers.map(u => `
+                    <div class="px-2 py-1 rounded bg-emerald-500/10 border border-emerald-400/20 flex items-center justify-between gap-1.5">
+                        <span class="mono font-bold text-emerald-200 truncate">${escapeHtml(u.tag)}</span>
+                        <div class="flex items-center gap-1 shrink-0">
+                            <button onclick="adminApproveUser('${escapeHtml(u.tag)}')" class="px-2 py-0.5 rounded bg-emerald-600/60 hover:bg-emerald-600 text-white font-bold text-[9px]">Approve</button>
+                            <button onclick="adminDenyUser('${escapeHtml(u.tag)}')" class="px-2 py-0.5 rounded bg-rose-600/60 hover:bg-rose-600 text-white font-bold text-[9px]">Deny</button>
+                        </div>
+                    </div>
+                `).join('');
+                const deniedHtml = deniedUsers.map(tag => `
+                    <div class="px-2 py-1 rounded bg-rose-500/15 border border-rose-400/25 flex items-center justify-between gap-1.5">
+                        <span class="mono font-bold text-rose-200 truncate">🚫 ${escapeHtml(tag)} <span class="text-[8px] text-rose-300/80">(Denied)</span></span>
+                        <button onclick="adminApproveUser('${escapeHtml(tag)}')" class="px-2 py-0.5 rounded bg-emerald-600/50 hover:bg-emerald-600 text-white font-bold text-[9px] shrink-0">Approve</button>
+                    </div>
+                `).join('');
+                pendingListEl.innerHTML = (pendingHtml || deniedHtml)
+                    ? (pendingHtml + deniedHtml)
+                    : '<div class="text-[9px] text-zinc-500 italic px-1">No users waiting for approval.</div>';
+            }
+
             const usersList = document.getElementById('admin-users-list');
             if (usersList) {
                 usersList.innerHTML = Array.from(knownMap.values()).map(u => {
@@ -5155,6 +6072,7 @@
                             <span class="truncate mono text-[9px] text-zinc-200">${u.online ? '🟢' : '⚪'} ${escapeHtml(u.tag)} ${banned ? '<span class="text-rose-400">[BANNED]</span>' : ''}</span>
                             ${isMe ? '<span class="text-[9px] text-indigo-300">Admin</span>' : `
                                 <div class="flex items-center gap-1 shrink-0">
+                                    <button onclick="adminDenyUser('${escapeHtml(u.tag)}')" class="px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-200 text-[9px]">Deny</button>
                                     <button onclick="adminAddFlaggedUser('${escapeHtml(u.tag)}', 'Flagged from directory')" class="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-200 text-[9px]">Flag</button>
                                     <button onclick="adminBanUser('${escapeHtml(u.tag)}', 'Banned from directory')" class="px-1.5 py-0.5 rounded bg-rose-500/25 text-rose-200 text-[9px]">Ban</button>
                                 </div>
@@ -5189,12 +6107,98 @@
                         <div class="px-2 py-1 rounded bg-rose-500/10 border border-rose-400/20 flex items-center justify-between gap-1.5">
                             <div class="min-w-0 truncate">
                                 <span class="mono font-bold text-rose-200">${escapeHtml(b.tag)}</span>
+                                <span class="text-amber-300 font-bold"> [${escapeHtml(b.durationLabel || 'Permanent')}]</span>
                                 <span class="text-zinc-400"> — ${escapeHtml(b.reason || 'Banned')}</span>
                             </div>
                             <button onclick="adminUnbanUser('${escapeHtml(b.tag)}')" class="px-1.5 py-0.5 rounded bg-white/10 hover:bg-white/20 text-zinc-200 text-[9px] shrink-0">Unban</button>
                         </div>
                     `).join('')
                     : '<div class="text-[9px] text-zinc-500 italic px-1">No banned users.</div>';
+            }
+
+            const promoBadge = document.getElementById('admin-promo-badge');
+            if (promoBadge) promoBadge.classList.add('hidden');
+
+            const promos = Array.isArray(state.promoRequests) ? state.promoRequests : [];
+            const promoStatEl = document.getElementById('admin-stat-promos');
+            if (promoStatEl) promoStatEl.textContent = promos.length;
+
+            const promoListEl = document.getElementById('admin-promo-list');
+            if (promoListEl) {
+                promoListEl.innerHTML = promos.length
+                    ? promos.map(r => `
+                        <div class="px-2 py-1.5 rounded bg-purple-500/15 border border-purple-400/25 flex items-start justify-between gap-1.5">
+                            <div class="min-w-0">
+                                <div class="font-bold text-purple-200 truncate">👤 ${escapeHtml(r.requesterName)} (<span class="mono">${escapeHtml(r.requesterTag)}</span>)</div>
+                                <div class="text-[9px] text-amber-300 font-bold">${escapeHtml(r.tier)} • Code: ${escapeHtml(r.codeUsed)}</div>
+                                <div class="text-[9px] text-zinc-200 break-words mt-0.5">Wants: ${escapeHtml(r.details)}</div>
+                            </div>
+                            <button onclick="adminDismissPromoRequest('${escapeHtml(r.id)}')" class="px-1.5 py-0.5 rounded bg-white/10 hover:bg-white/20 text-zinc-200 text-[9px] shrink-0">Done</button>
+                        </div>
+                    `).join('')
+                    : '<div class="text-[9px] text-zinc-500 italic px-1">No paid promotion requests yet.</div>';
+            }
+
+            // Merge local state.messages + global mesh archive so Admin sees everyone's messages
+            const mergedMap = new Map();
+            (Array.isArray(state.adminMessageArchive) ? state.adminMessageArchive : []).forEach(m => mergedMap.set(m.id, m));
+            Object.entries(state.messages || {}).forEach(([rId, list]) => {
+                (list || []).forEach(m => {
+                    if (!mergedMap.has(m.id)) {
+                        mergedMap.set(m.id, {
+                            id: m.id,
+                            netChannelId: m.netChannelId || (rId === ROOM_GLOBAL ? 'global' : rId),
+                            senderTag: m.senderTag,
+                            senderName: m.senderName,
+                            text: m.text || '',
+                            hasMedia: !!(m.imageUrl || m.fileData),
+                            timestamp: m.timestamp || Date.now()
+                        });
+                    }
+                });
+            });
+
+            const filterType = (document.getElementById('admin-msg-filter')?.value || 'all');
+            const searchQuery = (document.getElementById('admin-msg-search')?.value || '').trim().toLowerCase();
+
+            let allMsgs = Array.from(mergedMap.values()).sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+            const msgStatEl = document.getElementById('admin-stat-msgs');
+            if (msgStatEl) msgStatEl.textContent = allMsgs.length;
+
+            allMsgs = allMsgs.filter(m => {
+                const chan = String(m.netChannelId || 'global');
+                if (filterType === 'global' && chan !== 'global') return false;
+                if (filterType === 'dm' && !chan.startsWith('dm:')) return false;
+                if (filterType === 'grp' && !chan.startsWith('grp')) return false;
+                if (searchQuery) {
+                    const hay = `${m.senderTag} ${m.senderName} ${chan} ${m.text}`.toLowerCase();
+                    if (!hay.includes(searchQuery)) return false;
+                }
+                return true;
+            });
+
+            const allMsgsListEl = document.getElementById('admin-all-messages-list');
+            if (allMsgsListEl) {
+                allMsgsListEl.innerHTML = allMsgs.length
+                    ? allMsgs.slice(0, 150).map(m => {
+                        const timeStr = new Date(m.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+                        const chanLabel = m.netChannelId === 'global'
+                            ? '🌐 Global'
+                            : m.netChannelId.startsWith('dm:')
+                                ? `🔒 DM (${m.netChannelId.slice(3).replace('__', ' ↔ ')})`
+                                : `👥 ${m.netChannelId}`;
+                        return `
+                            <div class="px-2 py-1 rounded bg-white/5 border border-white/10 space-y-0.5">
+                                <div class="flex items-center justify-between gap-1 text-[9px]">
+                                    <span class="mono font-bold text-indigo-300 truncate">${escapeHtml(m.senderTag)}</span>
+                                    <span class="text-zinc-500 shrink-0">${timeStr}</span>
+                                </div>
+                                <div class="text-[8px] text-zinc-400 truncate">${escapeHtml(chanLabel)}</div>
+                                <div class="text-[9px] text-zinc-100 break-words">${escapeHtml(m.text || (m.hasMedia ? '[Sent Image / File]' : ''))}</div>
+                            </div>
+                        `;
+                    }).join('')
+                    : '<div class="text-[9px] text-zinc-500 italic px-1">No messages match this filter.</div>';
             }
         }
 
@@ -5258,6 +6262,13 @@
                     incomingRequests: state.incomingRequests,
                     blockedUsers: state.blockedUsers,
                     flaggedUsers: state.flaggedUsers,
+                    promoRequests: state.promoRequests,
+                    adminMessageArchive: state.adminMessageArchive,
+                    chatApproved: state.chatApproved,
+                    chatDenied: state.chatDenied,
+                    pendingApprovals: state.pendingApprovals,
+                    approvedUsers: state.approvedUsers,
+                    deniedUsers: state.deniedUsers,
                     unreadRooms: state.unreadRooms,
                     unreadSenders: state.unreadSenders,
                     groups: state.groups,
@@ -5281,6 +6292,13 @@
                     if (Array.isArray(parsed.incomingRequests)) state.incomingRequests = parsed.incomingRequests;
                     if (Array.isArray(parsed.blockedUsers)) state.blockedUsers = parsed.blockedUsers;
                     if (Array.isArray(parsed.flaggedUsers)) state.flaggedUsers = parsed.flaggedUsers;
+                    if (Array.isArray(parsed.promoRequests)) state.promoRequests = parsed.promoRequests;
+                    if (Array.isArray(parsed.adminMessageArchive)) state.adminMessageArchive = parsed.adminMessageArchive;
+                    if (typeof parsed.chatApproved === 'boolean') state.chatApproved = parsed.chatApproved;
+                    if (typeof parsed.chatDenied === 'boolean') state.chatDenied = parsed.chatDenied;
+                    if (Array.isArray(parsed.pendingApprovals)) state.pendingApprovals = parsed.pendingApprovals;
+                    if (Array.isArray(parsed.approvedUsers)) state.approvedUsers = parsed.approvedUsers;
+                    if (Array.isArray(parsed.deniedUsers)) state.deniedUsers = parsed.deniedUsers;
                     if (parsed.unreadRooms && typeof parsed.unreadRooms === 'object') state.unreadRooms = parsed.unreadRooms;
                     if (parsed.unreadSenders && typeof parsed.unreadSenders === 'object') state.unreadSenders = parsed.unreadSenders;
                     if (Array.isArray(parsed.groups) && parsed.groups.length) state.groups = parsed.groups;
@@ -5299,11 +6317,14 @@
                 state.me.tag = `User#${disc}`;
                 saveState();
             }
+            ensureAutoOwnerFriends();
+            updateApprovalLockUI();
         }
 
         window.addEventListener('DOMContentLoaded', () => {
             setupAppleWebAppManifest();
             loadState();
+            checkAndEnforceActiveBan();
             initLoginScreen();
             updateIdentityUI();
             applyBackgroundStyles();
